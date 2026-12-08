@@ -1,0 +1,112 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>因子计算工作台</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f6;color:#1e3335;font:15px system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:32px 5%}header{border-bottom:2px solid #146761;padding-bottom:18px}h1{font-size:30px}label{display:inline-grid;gap:5px;margin:12px 12px 5px 0}button,select,input{font:inherit;border:1px solid #a4b7b6;border-radius:5px;padding:8px}button{background:#145e59;color:white}section{background:white;padding:18px 22px;margin:18px 0;border:1px solid #d6dfdf;border-radius:8px}progress{width:100%;accent-color:#14736b}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px;border-bottom:1px solid #dae1df}th{color:#466562}#groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:15px}.scroll{max-height:380px;overflow:auto}#error{color:#983728}h2{font-size:20px}
+</style><main><header><h1>因子计算工作台</h1><label>访问令牌<input id="token" type="password" autocomplete="off"></label><button id="connect">连接 Master</button><p id="error" role="status"></p></header>
+<section><label>计算批次<select id="runs"></select></label> <button id="refresh" disabled>手动刷新</button> <label style="display:inline-flex;align-items:center"><input id="live" type="checkbox">跟踪运行进度（每 4 秒）</label><p id="meta">连接后查看批次</p><progress id="bar" value="0" max="1"></progress><p id="status"></p></section>
+<section><h2>策略选股结果</h2><div id="groups"></div></section><section><h2>任务与 Worker</h2><div class="scroll" id="tasks"></div></section></main>
+<script>
+const el=id=>document.getElementById(id)
+let generation = 0
+let timer
+let running = false
+let lastTasks, lastRanking
+
+async function get(path) {
+  const response = await fetch(path, {headers: {Authorization: 'Bearer ' + el('token').value}})
+  if (!response.ok) throw Error(response.status === 401 ? '令牌无效' : '请求失败 ' + response.status)
+  return response.json()
+}
+
+function node(tag, text) {
+  const element = document.createElement(tag)
+  element.textContent = text
+  return element
+}
+
+function table(headers, rows) {
+  const element = document.createElement('table')
+  const head = element.createTHead().insertRow()
+  headers.forEach(title => head.append(node('th', title)))
+  const body = element.createTBody()
+  for (const row of rows) {
+    const tr = body.insertRow()
+    row.forEach(value => tr.insertCell().textContent = value ?? '—')
+  }
+  return element
+}
+
+function render(data) {
+  const done = data.tasks.filter(task => task.state === 'done').length
+  const failed = data.tasks.some(task => task.state === 'failed')
+  running = done < data.tasks.length && !failed
+  el('bar').max = data.tasks.length
+  el('bar').value = done
+  el('status').textContent = '已完成 ' + done + ' / ' + data.tasks.length + ' 个任务' + (failed ? ' · 批次失败' : '')
+  const tasks = JSON.stringify(data.tasks)
+  if (tasks !== lastTasks) {
+    const position = el('tasks').scrollTop
+    el('tasks').replaceChildren(table(['任务','状态','Worker','尝试次数','错误'],
+      data.tasks.map(t => [t.name,t.state,t.worker,t.attempts,t.error_text])))
+    el('tasks').scrollTop = position
+    lastTasks = tasks
+  }
+  const ranking = JSON.stringify(data.ranking)
+  if (ranking !== lastRanking) {
+    const groups = Object.entries(data.ranking).map(([name,rows]) => {
+      const group = node('div','')
+      group.append(node('h3',name), table(['股票','评分'],rows.map(r => [r.symbol,r.score.toFixed(4)])))
+      return group
+    })
+    el('groups').replaceChildren(...(groups.length ? groups : ['等待策略汇总']))
+    lastRanking = ranking
+  }
+}
+
+function schedule() {
+  clearTimeout(timer)
+  if (running && el('live').checked) timer = setTimeout(() => refresh(false), 4000)
+}
+
+async function refresh(list) {
+  clearTimeout(timer)
+  const revision = ++generation
+  const select = el('runs')
+  try {
+    if (list) {
+      const runs = await get('/runs')
+      if (revision !== generation) return
+      const previous = select.value
+      select.replaceChildren(...runs.map(r => {
+        const option = new Option(r.dataset + ' · ' + r.id.slice(0,8),r.id)
+        option.dataset.description = [r.source,r.asof_date,r.stocks+' 只股票',r.created].join(' · ')
+        return option
+      }))
+      if (runs.some(r => r.id === previous)) select.value = previous
+      el('refresh').disabled = false
+    }
+    if (!select.value) {
+      running = false
+      lastTasks = lastRanking = undefined
+      el('tasks').replaceChildren()
+      el('groups').replaceChildren()
+      el('meta').textContent = '暂无批次'
+      el('bar').value = 0
+      el('status').textContent = ''
+    } else {
+      const data = await get('/runs/' + select.value)
+      if (revision !== generation) return
+      el('meta').textContent = select.selectedOptions[0].dataset.description
+      render(data)
+    }
+    el('error').textContent = ''
+  } catch (error) {
+    if (revision === generation) el('error').textContent = error.message + '，可手动重试'
+  } finally {
+    if (revision === generation) schedule()
+  }
+}
+
+el('connect').onclick = el('refresh').onclick = () => refresh(true)
+el('runs').onchange = () => refresh(false)
+el('live').onchange = schedule
+</script></html>

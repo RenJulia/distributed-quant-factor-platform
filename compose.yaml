@@ -1,0 +1,15 @@
+name: quant-factor-lab
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: quant
+      MYSQL_USER: quant
+      MYSQL_PASSWORD: ${QUANT_DB_PASSWORD:?set QUANT_DB_PASSWORD}
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    ports:
+      - "${QUANT_DB_BIND:-127.0.0.1}:${QUANT_DB_PORT:-33316}:3306"
+    volumes:
+      - quant_data:/var/lib/mysql
+volumes:
+  quant_data:
