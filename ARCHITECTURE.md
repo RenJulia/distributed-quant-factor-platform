@@ -1,15 +1,39 @@
 # 系统架构
 
-平台使用 Python、HTTP 和 MySQL，把一批量化计算拆成带先后关系的任务。Master 负责分配和记录，多个 Worker 独立取数与计算，浏览器查看批次进度及结果。四种选股策略用于演示这条链路。
+平台使用 Python、HTTP 和 MySQL，把一批量化计算拆成带先后关系的任务。Master 负责分配和记录，多个 Worker 独立取数与计算，浏览器查看批次进度及结果。初步采用四种选股策略演示分布式计算链路。
+
 
 ```mermaid
 flowchart TB
-    CLI["命令行：导入数据、创建批次"] -->|"写入输入、任务和先后关系"| DB[("共享 MySQL")]
-    UI["浏览器工作台"] -->|"查询批次、进度与结果"| M["Master 调度服务"]
-    W["Worker 计算进程"] -->|"主动领任务、提交分段成果和最终结果"| M
-    M -->|"返回任务、实际输入或数据位置、已保存进度"| W
-    M -->|"读取就绪任务，写入进度和结果"| DB
-    W -->|"收到数据位置时，通过 Repository 读输入"| DB
+    CLI("入口：run 命令创建批次")
+    UI("前端工作台")
+    M("Master：任务调度<br/>检查前置任务是否完成，分配可领取的任务")
+
+    subgraph WORKERS["计算 Worker 组 · 领取任务、取数并计算"]
+        direction LR
+        W1("Worker 1") ~~~ W2("Worker 2")
+    end
+
+    P("DataPool：为 Worker 准备输入数据")
+    I("原数据导入")
+    R("Repository：读输入、读写任务、进度和结果")
+    DB[("底层 MySQL<br/>输入数据、批次与版本、任务依赖、状态、检查点、计算结果")]
+
+    CLI -.->|"批次建好后可调度"| M
+    CLI -->|"写入批次、任务及先后关系"| R
+    UI -.->|"查询进度与结果"| M
+    M <-->|"HTTP：Worker 领取任务、提交进度与结果<br/>Master 返回小输入或数据位置，以及已保存进度"| WORKERS
+    WORKERS -->|"加载本次任务输入"| P
+    P -->|"收到数据位置时，按位置取数"| R
+    M -->|"查询任务，保存进度与结果"| R
+    I -->|"校验、分片并写入输入数据"| R
+    R -->|"执行 SQL 读写"| DB
+
+    classDef module fill:#f0f3fb,stroke:#253247,color:#172033
+    classDef storage fill:#e1f4e5,stroke:#385b40,color:#172e1c
+    class CLI,UI,M,W1,W2,P,I,R module
+    class DB storage
+    style WORKERS fill:#fffde6,stroke:#bcb457,color:#34331b
 ```
 
 ## 设计目标与模块职责
@@ -35,7 +59,7 @@ Master 使用多线程 HTTP 服务处理来自多个 Worker 和浏览器的请�
 
 ## 函数调用与数据流
 
-以下流程图按飞书导出图重绘，沿用其中的导入、建批次、领取、取数、分段保存和查看结果的顺序。
+
 
 ```mermaid
 flowchart TB
