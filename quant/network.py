@@ -57,8 +57,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n))
             lease = self.server.lease
             if self.path=="/claim":
+                # 调用repository.claim() 查出当前可以做哪一项
                 job = repo.claim(body["run"],body["worker"],lease,body["version"])
                 if job["status"]=="work":
+                    # 可做，则调用dispatch()决定输入形式
                     job["inputs"] = pool.dispatch(job,self.server.inline_bytes)
                 self.reply(job)
             elif self.path=="/checkpoint":

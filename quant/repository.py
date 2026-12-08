@@ -61,7 +61,7 @@ def ingest(dataset, asof, source, rows, chunk):
         c.execute("UPDATE datasets SET shard_count=%s,stocks=%s WHERE id=%s",
                   ((n+chunk-1)//chunk,n,dataset))
 
-#将任务先后顺序写入数据库
+#run命令的调用，通过调用dag.py 的 plan()将任务先后顺序写入数据库
 def create(dataset, k):
     run = uuid.uuid4().hex
     with transaction() as c:

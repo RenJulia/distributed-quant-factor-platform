@@ -61,6 +61,7 @@ def execute(url,job):
             block_size = int(setting("CHECKPOINT_ROWS", 8))
             if block_size < 1:
                 raise ValueError("QUANT_CHECKPOINT_ROWS 必须为正整数")
+            #算完一段就向 Master 提交，Master 调用 checkpoint() 保存
             result, summary = resume(job["kind"], inputs, job["top_k"], parts, save, block_size)
         except (HTTPError, URLError, TimeoutError, ConnectionError):
             # A lost acknowledgment may follow a committed block. Reclaim from the database.
