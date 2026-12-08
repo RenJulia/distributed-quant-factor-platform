@@ -59,8 +59,6 @@ Master 使用多线程 HTTP 服务处理来自多个 Worker 和浏览器的请�
 
 ## 函数调用与数据流
 
-
-
 ```mermaid
 flowchart TB
     I["导入数据<br/>records() / demo() → ingest()"]
