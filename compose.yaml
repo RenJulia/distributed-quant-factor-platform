@@ -11,5 +11,32 @@ services:
       - "${QUANT_DB_BIND:-127.0.0.1}:${QUANT_DB_PORT:-33316}:3306"
     volumes:
       - quant_data:/var/lib/mysql
+  demo-worker:
+    profiles: ["docker-demo"]
+    image: python:3.13-slim
+    init: true
+    stop_signal: SIGINT
+    cpus: 2
+    mem_limit: 2g
+    working_dir: /app
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      QUANT_TOKEN: ${QUANT_TOKEN:-}
+      QUANT_DB_HOST: db
+      QUANT_DB_PORT: "3306"
+      QUANT_DB_USER: quant
+      QUANT_DB_NAME: quant
+      QUANT_DB_PASSWORD: ${QUANT_DB_PASSWORD:?set QUANT_DB_PASSWORD}
+      QUANT_WORKER_CAPACITY: "2"
+      QUANT_DEMO_MASTER_URL: ${QUANT_DEMO_MASTER_URL:-http://host.docker.internal:8766}
+    volumes:
+      - ./quant:/app/quant:ro
+      - ./requirements.txt:/app/requirements.txt:ro
+    command:
+      - sh
+      - -ec
+      - |
+        python -m pip install -q -r requirements.txt
+        exec python -m quant launcher --master "$${QUANT_DEMO_MASTER_URL}" --host demo-docker
 volumes:
   quant_data:

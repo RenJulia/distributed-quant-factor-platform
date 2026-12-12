@@ -10,3 +10,4 @@ __pycache__/
 !/README.md
 /*.png
 /*.html
+.local-db-backups/

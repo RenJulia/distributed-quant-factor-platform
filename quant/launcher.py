@@ -1,0 +1,71 @@
+"""One launcher per machine admits Worker processes before they claim tasks."""
+import logging
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import threading
+from urllib.error import URLError
+
+import psutil
+
+from .config import setting
+from .network import request
+
+MIB = 1024 * 1024
+
+# 取系统可用内存
+def available_mb():
+    available = psutil.virtual_memory().available
+    cgroup = Path("/sys/fs/cgroup")
+    try:
+        limit = (cgroup / "memory.max").read_text().strip()
+        if limit != "max":
+            available = min(available, int(limit) - int((cgroup / "memory.current").read_text()))
+    except FileNotFoundError:
+        pass
+    return max(0, available // MIB - int(setting("RESERVE_MB", 256)))
+
+
+def launch(url, stop, host=None):
+    host = host or socket.gethostname()
+    cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    maximum = max(0, min(int(setting("WORKER_CAPACITY", min(8, cpus))), 128))
+    children = {}
+    try:
+        while not stop.is_set():
+            for slot, child in list(children.items()):
+                if child.poll() is not None:
+                    del children[slot]
+            memory = available_mb()
+            slots = maximum if memory > 0 else 0
+            try:
+                answer = request(url, "research/hosts", {"host":host,"slots":slots,"memory":memory,"available":memory})
+                if answer.get("ready", answer["demand"]):
+                    for slot in range(slots):
+                        if slot not in children:
+                            children[slot] = subprocess.Popen([
+                                sys.executable, "-m", "quant", "worker", "--master", url,
+                                "--research-host", host, "--slot", str(slot),
+                            ])
+            except (URLError, OSError):
+                logging.warning("Worker 启动器暂时无法连接 Master")
+            stop.wait(1)
+    finally:
+        for child in children.values():
+            if child.poll() is None:
+                child.terminate()
+        for child in children.values():
+            try:
+                child.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+def start(url):
+    stop = threading.Event()
+    thread = threading.Thread(target=launch,args=(url,stop),daemon=True)
+    thread.start()
+    return stop, thread

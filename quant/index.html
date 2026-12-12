@@ -1,9 +1,81 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>因子计算工作台</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f4f6f6;color:#1e3335;font:15px system-ui,sans-serif}main{max-width:1120px;margin:auto;padding:32px 5%}header{border-bottom:2px solid #146761;padding-bottom:18px}h1{font-size:30px}label{display:inline-grid;gap:5px;margin:12px 12px 5px 0}button,select,input{font:inherit;border:1px solid #a4b7b6;border-radius:5px;padding:8px}button{background:#145e59;color:white}section{background:white;padding:18px 22px;margin:18px 0;border:1px solid #d6dfdf;border-radius:8px}progress{width:100%;accent-color:#14736b}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px;border-bottom:1px solid #dae1df}th{color:#466562}#groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:15px}.scroll{max-height:380px;overflow:auto}#error{color:#983728}h2{font-size:20px}
-</style><main><header><h1>因子计算工作台</h1><label>访问令牌<input id="token" type="password" autocomplete="off"></label><button id="connect">连接 Master</button><p id="error" role="status"></p></header>
-<section><label>计算批次<select id="runs"></select></label> <button id="refresh" disabled>手动刷新</button> <label style="display:inline-flex;align-items:center"><input id="live" type="checkbox">跟踪运行进度（每 4 秒）</label><p id="meta">连接后查看批次</p><progress id="bar" value="0" max="1"></progress><p id="status"></p></section>
-<section><h2>策略选股结果</h2><div id="groups"></div></section><section><h2>任务与 Worker</h2><div class="scroll" id="tasks"></div></section></main>
+*{box-sizing:border-box}
+body{margin:0;background:#eef3f2;color:#18312e;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1280px;margin:auto;padding:28px clamp(14px,4vw,44px)}
+header,section{background:#fff;border:1px solid #dce6e3;border-radius:12px;padding:20px 24px;margin:0 0 16px}
+header{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:27px}h2{font-size:20px;margin-bottom:14px}
+label{display:grid;gap:5px;min-width:0;font-weight:600}
+button,select,input,textarea{font:inherit;color:inherit;border:1px solid #b8ccc7;border-radius:7px;background:#fff}
+select,input,button{min-height:42px;padding:7px 11px}
+input[type=file]{width:100%;font-size:13px}
+input[type=checkbox]{min-height:0;accent-color:#176b5e}
+button{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;cursor:pointer;font-weight:650}
+button.primary{background:#176b5e;color:white;border-color:#176b5e}
+button:hover:not(:disabled){filter:brightness(.94)}button:disabled{opacity:.48;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #247eaf;outline-offset:2px}
+.toolbar{display:flex;align-items:end;gap:10px 14px;flex-wrap:wrap}
+.form-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}
+.params-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+fieldset{border:1px solid #dce6e3;border-radius:8px;padding:10px 12px 12px;margin:14px 0;min-width:0}
+legend{font-weight:650;padding:0 4px}small,.hint,#meta{font-size:13px;color:#4d6661;font-weight:400}
+textarea{width:100%;padding:8px;font-family:ui-monospace,monospace;resize:vertical}
+.hint,#meta,#status,#parameter-count,#submit-status{margin-top:8px}
+#error{color:#99382d;width:100%}#error:empty,#submit-status:empty{display:none}
+progress{width:100%;accent-color:#176b5e;margin-top:8px}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #e1eae7}th{color:#466562}
+#groups{display:grid;gap:14px}.scroll{max-height:380px;overflow:auto}
+#graph{height:var(--graph-height,515px);background:#f6f9f8;border:1px solid #dde8e4;border-radius:0 0 8px 8px}
+.graph-toolbar{justify-content:space-between;margin-bottom:12px}.graph-pages{display:flex;align-items:center;gap:7px}
+.graph-pages button{min-height:36px}.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0 0 12px;padding:0;list-style:none}
+.legend li{display:flex;align-items:center;gap:6px;font-size:13px}
+.swatch{width:11px;height:11px;border:1px solid #54807855;border-radius:3px}
+#stage-counts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px;margin:0;background:#edf4f1;border:1px solid #dde8e4;border-bottom:0;border-radius:8px 8px 0 0;text-align:center;color:#37544e;font-size:13px;font-weight:650}
+#node-detail{margin-top:10px;min-height:24px;overflow-wrap:anywhere}
+.toggle{display:flex;align-items:center;min-height:42px}
+@media(max-width:600px){header,section{padding:14px}.form-grid{grid-template-columns:1fr}}
+[hidden]{display:none!important}
+</style><main><header><h1>因子计算工作台</h1>
+<div class="toolbar"><label>访问令牌<input id="token" type="password" autocomplete="off"></label><button id="connect" class="primary">连接 Master</button></div>
+<p id="error" role="status"></p></header>
+<section><h2>提交研究策略</h2>
+<form id="submit-research">
+<div class="form-grid">
+<label>Python 策略文件<input id="strategy-files" type="file" multiple accept=".py"></label>
+<label>行情数据集<select id="datasets" required></select></label>
+</div>
+<fieldset id="demo-params" hidden>
+<legend>双均线参数</legend>
+<div class="params-grid">
+<label>快线起始窗口<input id="ma-short" type="number" min="2" max="251" step="1" value="10" required disabled><small>搜索从这个交易日数开始，逐日增加。</small></label>
+<label>慢线起始窗口<input id="ma-long" type="number" min="3" max="252" step="1" value="60" required disabled><small>必须大于快线起始窗口，每次加两天。</small></label>
+<label>每条均线候选数<input id="ma-variants" type="number" min="1" max="96" step="1" value="24" required disabled><small>候选越多，每个行业的计算量越大。</small></label>
+<label>换仓成本（基点）<input id="ma-cost_bps" type="number" min="0" max="1000" step="1" value="5" required disabled><small>5 基点等于 0.05%，换仓时扣除。</small></label>
+</div><p class="hint" id="parameter-count" aria-live="polite"></p>
+</fieldset>
+<fieldset id="json-params"><legend>策略参数</legend>
+<label>JSON<textarea id="strategy-params" rows="2" spellcheck="false" aria-describedby="json-help">{}</textarea></label>
+<p id="json-help" class="hint">字段由你的 Python 策略定义。策略有默认值时可填空对象 <code>{}</code>；多组参数可填对象数组。</p>
+</fieldset>
+<div class="toolbar"><button id="submit-button" class="primary" type="submit" disabled>开始计算</button>
+<button id="demo-strategy" type="button">载入双均线示例</button></div>
+<p id="submit-status" role="status"></p>
+</form></section>
+<section><div class="toolbar"><label>计算批次<select id="runs"></select></label><button id="refresh" disabled>手动刷新</button>
+<label class="toggle"><input id="live" type="checkbox" checked>每秒刷新进度</label></div>
+<p id="meta">连接后查看批次</p><progress id="bar" value="0" max="1"></progress><p id="status"></p></section>
+<section id="topology" hidden><h2>计算依赖</h2>
+<div class="toolbar graph-toolbar"><label id="graph-strategy-label" hidden>策略<select id="graph-strategy"></select></label>
+<div class="graph-pages"><button id="graph-prev" type="button" aria-label="上一组标的">上一组</button>
+<span id="graph-range"></span><button id="graph-next" type="button" aria-label="下一组标的">下一组</button></div></div>
+<ul id="graph-legend" class="legend" aria-label="节点状态说明"></ul>
+<div id="stage-counts"></div><div id="graph"></div>
+<p id="node-detail" class="hint" aria-live="polite"></p></section>
+<section><h2>策略结果</h2><div class="scroll" id="groups"></div></section>
+<section><h2>任务与 Worker</h2><div class="scroll" id="tasks"></div></section></main>
+<script src="/cytoscape.js"></script>
+<script src="/research.js"></script>
 <script>
 const el=id=>document.getElementById(id)
 let generation = 0
@@ -11,10 +83,14 @@ let timer
 let running = false
 let lastTasks, lastRanking
 
-async function get(path) {
-  const response = await fetch(path, {headers: {Authorization: 'Bearer ' + el('token').value}})
-  if (!response.ok) throw Error(response.status === 401 ? '令牌无效' : '请求失败 ' + response.status)
-  return response.json()
+async function get(path, body) {
+  const headers = {Authorization: 'Bearer ' + el('token').value}
+  const response = await fetch(path, body === undefined ? {headers} : {
+    method: 'POST', headers: {...headers, 'Content-Type':'application/json'}, body: JSON.stringify(body)
+  })
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error || '请求失败 ' + response.status)
+  return result
 }
 
 function node(tag, text) {
@@ -38,47 +114,42 @@ function table(headers, rows) {
 function render(data) {
   const done = data.tasks.filter(task => task.state === 'done').length
   const failed = data.tasks.some(task => task.state === 'failed')
-  running = done < data.tasks.length && !failed
+  running = data.tasks.some(task => !['done','failed','blocked'].includes(task.state))
   el('bar').max = data.tasks.length
   el('bar').value = done
   el('status').textContent = '已完成 ' + done + ' / ' + data.tasks.length + ' 个任务' + (failed ? ' · 批次失败' : '')
+  renderGraph(data, el('runs').value)
   const tasks = JSON.stringify(data.tasks)
   if (tasks !== lastTasks) {
     const position = el('tasks').scrollTop
-    el('tasks').replaceChildren(table(['任务','状态','Worker','尝试次数','错误'],
-      data.tasks.map(t => [t.name,t.state,t.worker,t.attempts,t.error_text])))
+    el('tasks').replaceChildren(table(['任务','状态','进度','Worker','尝试次数','错误'],
+      data.tasks.map(t => [t.instrument_id ? t.name+' · '+t.instrument_id : t.name,
+        stateLabel[t.state] || t.state,t.total_units ? t.completed_units+' / '+t.total_units : null,
+        t.worker,t.attempts,t.error_text])))
     el('tasks').scrollTop = position
     lastTasks = tasks
   }
-  const ranking = JSON.stringify(data.ranking)
-  if (ranking !== lastRanking) {
-    const groups = Object.entries(data.ranking).map(([name,rows]) => {
-      const group = node('div','')
-      group.append(node('h3',name), table(['股票','评分'],rows.map(r => [r.symbol,r.score.toFixed(4)])))
-      return group
-    })
-    el('groups').replaceChildren(...(groups.length ? groups : ['等待策略汇总']))
-    lastRanking = ranking
-  }
+  renderResearchResults(data)
 }
 
 function schedule() {
   clearTimeout(timer)
-  if (running && el('live').checked) timer = setTimeout(() => refresh(false), 4000)
+  if (running && el('live').checked) timer = setTimeout(() => refresh(false), 1000)
 }
 
-async function refresh(list) {
+async function refresh(list, selected) {
   clearTimeout(timer)
   const revision = ++generation
   const select = el('runs')
   try {
     if (list) {
-      const runs = await get('/runs')
+      const [runs, datasets] = await Promise.all([get('/runs'),get('/datasets')])
       if (revision !== generation) return
-      const previous = select.value
+      fillDatasets(datasets)
+      const previous = selected || select.value
       select.replaceChildren(...runs.map(r => {
         const option = new Option(r.dataset + ' · ' + r.id.slice(0,8),r.id)
-        option.dataset.description = [r.source,r.asof_date,r.stocks+' 只股票',r.created].join(' · ')
+        option.dataset.description = [r.source,r.asof_date,r.stocks+' 个标的',r.created].join(' · ')
         return option
       }))
       if (runs.some(r => r.id === previous)) select.value = previous
@@ -87,6 +158,7 @@ async function refresh(list) {
     if (!select.value) {
       running = false
       lastTasks = lastRanking = undefined
+      renderGraph({}, '')
       el('tasks').replaceChildren()
       el('groups').replaceChildren()
       el('meta').textContent = '暂无批次'
@@ -109,4 +181,5 @@ async function refresh(list) {
 el('connect').onclick = el('refresh').onclick = () => refresh(true)
 el('runs').onchange = () => refresh(false)
 el('live').onchange = schedule
+bindResearchForm()
 </script></html>

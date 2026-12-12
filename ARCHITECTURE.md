@@ -1,90 +1,61 @@
 # 系统架构
 
-平台使用 Python、HTTP 和 MySQL，把一批量化计算拆成带先后关系的任务。Master 负责分配和记录，多个 Worker 独立取数与计算，浏览器查看批次进度及结果。初步采用四种选股策略演示分布式计算链路。
+平台把一次策略研究拆成带依赖的任务。研究员通过工作台提交 Python 策略、数据集和参数。Master 建图并提供任务领取接口，每台执行机的 Launcher 管理本机 Worker，Worker 主动领取并执行任务。各进程通过共享的 MySQL 8.4 交换任务状态、输入、检查点和结果。
 
+## 模块职责
 
-```mermaid
-flowchart TB
-    CLI("入口：run 命令创建批次")
-    UI("前端工作台")
-    M("Master：任务调度<br/>检查前置任务是否完成，分配可领取的任务")
-
-    subgraph WORKERS["计算 Worker 组 · 领取任务、取数并计算"]
-        direction LR
-        W1("Worker 1") ~~~ W2("Worker 2")
-    end
-
-    P("DataPool：为 Worker 准备输入数据")
-    I("原数据导入")
-    R("Repository：读输入、读写任务、进度和结果")
-    DB[("底层 MySQL<br/>输入数据、批次与版本、任务依赖、状态、检查点、计算结果")]
-
-    CLI -.->|"批次建好后可调度"| M
-    CLI -->|"写入批次、任务及先后关系"| R
-    UI -.->|"查询进度与结果"| M
-    M <-->|"HTTP：Worker 领取任务、提交进度与结果<br/>Master 返回小输入或数据位置，以及已保存进度"| WORKERS
-    WORKERS -->|"加载本次任务输入"| P
-    P -->|"收到数据位置时，按位置取数"| R
-    M -->|"查询任务，保存进度与结果"| R
-    I -->|"校验、分片并写入输入数据"| R
-    R -->|"执行 SQL 读写"| DB
-
-    classDef module fill:#f0f3fb,stroke:#253247,color:#172033
-    classDef storage fill:#e1f4e5,stroke:#385b40,color:#172e1c
-    class CLI,UI,M,W1,W2,P,I,R module
-    class DB storage
-    style WORKERS fill:#fffde6,stroke:#bcb457,color:#34331b
-```
-
-## 设计目标与模块职责
-
-同一批输入可以用于计算多种因子和策略。平台按任务的先后关系安排并行计算，并保存计算过程中已经完成的部分。设计目标有三项：
-
-1. **缩短计算时间。** 固定输入与任务，对比单 Worker 和多 Worker 的耗时，并检查输出一致性。
-2. **支持执行中断后的恢复。** 记录任务状态、已完成的分段结果和下一计算位置，使其他 Worker 可以接手。
-3. **扩大可计算的数据规模。** 按分片取数、逐步汇总，减少单个 Worker 一次需要读入的数据。后续需在固定资源上限下对比整批读入与分片方案，测量峰值内存，并检验分片方案是否能在整批载入失败时产出正确结果。目前单项任务所需的输入仍会由 Worker 读入内存。
-
-各模块通过明确的输入和输出衔接。MySQL 存储层定义表、主键和约束；Repository 集中处理 SQL；DataPool 决定怎么传输和加载任务输入；DAG 定义任务关系；Worker 调用计算函数；工作台读取批次状态和结果。计算函数接收数据并返回结果，使用 HTTP、查询数据库和保存进度由平台代码负责。
-
-Master 使用多线程 HTTP 服务处理来自多个 Worker 和浏览器的请求。因子计算由独立的 Worker 进程执行。每个 Worker 在计算期间用一个后台线程定期报告任务仍在执行。同机多进程和跨机部署使用相同的 HTTP 接口，接口数据以 JSON 表示。
-
-## 执行流程
-
-1. **导入输入。** 命令行通过 `data.records()` 读取 JSONL，或通过 `data.demo()` 生成模拟数据。`repository.ingest()` 校验并分片，把输入说明写入 `datasets`，股票记录写入 `stocks`。
-2. **创建批次。** `run` 命令调用 `repository.create()`，它读取分片数并调用 `dag.plan()`。批次、代码识别值、任务和前置关系分别写入 `runs`、`run_versions`、`tasks`、`edges`。同一输入可用于多次计算，每次用自己的批次编号。
-3. **领取任务。** `worker.work()` 发起 `POST /claim`。Master 的 `Handler.do_POST()` 调用 `repository.claim()`，检查先前任务是否完成，再登记执行者。同一批次的领取操作在登记时短暂排队，登记完成后各 Worker 独立计算。首次领取的 `checkpoints` 为空，重新领取时带回已保存的分段成果。
-4. **准备数据。** Master 的 `pool.dispatch()` 决定将实际数据 `value` 随任务返回，还是只给数据位置 `ref`。Worker 的 `pool.load()` 直接使用 `value`；遇到 `ref` 时，通过 `repository.read_ref()` 从 MySQL 读取。默认每项任务的输入值内联预算为 64 KiB。
-5. **分段计算与提交。** `worker.execute()` 统一调用 `checkpoints.resume()`。每完成一段，通过 `POST /checkpoint` 将段号、下一位置和成果交给 Master，由 `repository.checkpoint()` 写入。整项完成后，`POST /finish` 触发 `repository.update()`，同时保存结果和完成状态。Worker 会定期报告仍在运行。长时间未报告后，其他 Worker 可以接手并从已保存的位置继续；之前的执行者不能以原提交编号覆盖它的结果。
-6. **显示结果。** 浏览器通过 `GET /runs` 查询列表，通过 `GET /runs/<批次编号>` 查询详情。后端的 `repository.inspect()` 返回任务状态和最终合并结果。
-
-## 函数调用与数据流
+- **工作台与 HTTP 入口**。`index.html`、`research.js` 提交策略并显示 DAG、任务进度和结果。`network.py` 处理提交、查询、机器上报、领取、续租和错误上报。
+- **Master**。`research.py` 负责准备参数、建图、协调领取和整理批次状态。`graph.py` 校验依赖并生成拓扑顺序。这个顺序决定领取优先级，任务是否就绪仍取决于上游是否都已完成。
+- **执行机**。`launcher.py` 按机器的固定并发上限启动 Worker。`research_worker.py` 把 HTTP 领取响应转换成 `TaskAssignment` 和 `TaskLease`，读取输入、运行策略、定时续租并提交检查点和结果。
+- **数据访问**。`repository.py` 负责研究流程的 SQL、事务、任务状态和租约校验。`market.py` 校验并批量导入日行情。Master 和 Worker 分别通过 Repository 访问同一个数据库。
+- **策略**。`strategy_loader.py` 加载研究员提供的 `STRATEGY`。Master 调用 `prepare()`，Worker 调用 `compute()`、可选的 `evaluate()` 和 `summarize()`。方法签名与可表达的计算依赖见 [README 的策略文件接口](README.md#策略文件接口)。
 
 ```mermaid
-flowchart TB
-    I["导入数据<br/>records() / demo() → ingest()"]
-    C["创建批次<br/>create(dataset, k) → plan(shards)"]
-    DB[("共享 MySQL")]
-    M["Master<br/>do_POST() → claim() → dispatch()"]
-    W["Worker<br/>work() → execute() → load()"]
-    R["resume() 分段计算"]
-    S["Master 写库<br/>checkpoint() / update()"]
-    U["工作台<br/>do_GET() → inspect(run)"]
-
-    I -->|"datasets、stocks"| DB
-    C -->|"runs、run_versions、tasks、edges"| DB
-    DB -->|"任务、依赖、已保存进度"| M
-    M <-->|"HTTP：领取请求与任务回复"| W
-    W -.->|"只有 ref 时用 read_ref() 读取实际输入"| DB
-    W -->|"实际输入值与已保存进度"| R
-    R -->|"HTTP：分段成果、下一位置或整项结果"| S
-    S -->|"保存分段进度或提交完成状态与最终结果"| DB
-    DB -->|"任务状态与最终排名"| U
+flowchart LR
+    U["研究工作台"] -->|提交策略与查询批次| M["Master"]
+    L["执行机 Launcher"] -->|上报槽位和内存余量| M
+    L -->|启动进程| W["Worker"]
+    W -->|主动领取、续租与报错| M
+    M -->|建批次、调度、查询| R["Repository"]
+    W -->|读输入、写检查点与结果| R
+    I["行情导入"] -->|写数据集与日行情| DB[("共享 MySQL")]
+    R <--> DB
 ```
 
-Worker 领取任务时按批次编号查询。Master 确认前置任务的**结果已写入**后才允许下游任务开始。同一批次的下游任务可以读取已经完成的上游结果，重新领取的任务可以复用此前保存的分段成果。
+## Quant 数据库设计
 
-## 计算依赖
+[基础表](quant/schema.sql)和[研究表](quant/research.sql)共定义 10 张 InnoDB 表。数据集 ID 标识输入，批次 ID 标识一次提交，`(run_id, name)` 标识批次里的一个任务。同一份行情可以被多个批次复用。
 
-原始指标按股票分片并行计算。所有分片的摘要到齐后，统计任务生成全体均值和标准差。各评分任务读取本片指标和这份统一标准，分别产出本片候选；最后一个合并任务生成全体排名。分成 S 片时，共有 2S+2 个任务。
+### 输入数据、批次与策略
 
-[启动与部署](README.md) · [项目进度](PROGRESS.md)
+- **`datasets`** 每份数据集一行。主键为 `id`，记录数据来源、截止交易日和标的数。现有的 `stocks` 字段存标的数，`shard_count` 是历史分片字段。
+- **`daily_bars`** 每个数据集、标的、交易日一行。联合主键为 `(dataset_id, instrument_id, trade_date)`，通过 `dataset_id` 关联 `datasets`。行情字段是 `close_price` 和 `daily_return`，导入时每行至少需要提供其中一项。
+- **`runs`** 每次提交一行。主键为批次 ID `id`，`dataset` 关联所选的数据集，`created` 和 `finished` 记录批次创建及结束时间。`top_k` 是旧原型字段，当前研究批次写入 `0`。
+- **`research_submissions`** 每个批次一行，以 `run_id` 关联 `runs`。`definition` 是一个 JSON 数组，每项保存策略源码、`prepare()` 返回的参数和标题。Worker 执行时按任务规格中的策略下标取其中一项。
+
+### DAG、执行状态与结果
+
+- **`tasks`** 每个 DAG 节点一行，主键为 `(run_id, name)`。记录任务类型、优先级、状态、Worker、租约令牌及过期时间、尝试次数、错误和节点最终的 JSON 结果。`shard` 是历史分片字段，研究任务使用 `-1`。
+- **`research_task_specs`** 每个任务一行，与 `tasks` 使用相同的联合主键。保存 `selection_no`（策略配置从 0 开始的下标）、`instrument_id`（标的，汇总节点为空）和 `total_units`（进度分母和检查点上限）。
+- **`edges`** 每条依赖一行，主键为 `(run_id, child, parent)`。`parent` 是上游，`child` 是下游，分别以外键引用同一批次的任务。下游通过这些边找到已完成上游的 `tasks.result`。
+- **`research_blocks`** 每次提交的任务检查点一行，主键为 `(run_id, name, end_offset)`。偏移是累计已完成的工作单元数，`payload` 存对应的块结果。重新领取后按偏移顺序读取，继续处理上次保存位置之后的工作。
+
+例如双均线的一组配置会为每个行业创建扫描和样本外评估节点，再将所有评估节点连到一个汇总节点。扫描选出的窗口、单行业的评估结果和整组策略的汇总，都分别写在对应节点的 `tasks.result` 中。
+
+### 执行机容量与资源拒绝
+
+- **`research_hosts`** 每台执行机一行，`host` 为主键。记录当前开放槽位 `slots`、机器的实际内存余量 `memory_mb` 和最近上报时间 `seen`。触及预留内存线时暂停领取新任务，余量恢复后继续。
+- **`task_rejections`** 每个「批次、任务、机器」一行。保存内存相关拒绝发生时的预算 `budget_mb` 和原因。该机预算提高后可以再次考虑这项任务，其他可用机器也可以领取。
+
+## 事务与断点恢复
+
+1. 导入行情时，在一个事务内写入数据集和日行情。用户提交策略后，Master 在另一个事务内写入批次、策略定义、任务、任务规格及依赖边。
+2. Worker 领取时，Master 根据依赖、执行机容量和拒绝记录筛选候选。Repository 在锁定批次的事务内选中任务、发放租约并更新为运行中。
+3. Worker 带租约提交检查点和最终结果。Repository 检查租约有效、检查点偏移递增且不超过 `total_units`，完成时在同一个事务内保存节点结果和完成状态。
+4. Worker 掉线后，过期租约会触发重新排队或失败处理。接手的 Worker 从库中读取已经提交的块。旧租约的迟到提交会被拒绝。页面通过批次详情读取 DAG、任务状态和已经完成的汇总。
+
+## 数据库升级
+
+新库执行 `python -m quant init` 创建表。已有研究库也可在升级到当前版本时执行同一命令，它会在旧列存在时删除 `research_task_specs.memory_mb`，保留该表其余字段和数据。升级时先停止仍依赖旧列的 Master，再执行 `init` 并用新版启动。执行机实际余量仍保存在 `research_hosts.memory_mb`。迁移与任务读写实现在 [repository.py](quant/repository.py)。
+
+旧版固定选股原型及其 DataPool 流程可在 Git 历史中查看。当前启动与多机演示见 [README](README.md)，验证记录见 [PROGRESS](PROGRESS.md)。

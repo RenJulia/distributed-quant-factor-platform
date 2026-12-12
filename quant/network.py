@@ -3,10 +3,9 @@ import json
 import logging
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from . import pool, repository as repo
+from . import repository as repo
 from .config import setting
 
 
@@ -31,13 +30,28 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/":
             return self.reply(Path(__file__).with_name("index.html").read_bytes(),mime="text/html")
+        if self.path in ("/cytoscape.js", "/research.js", "/dual-ma.py"):
+            root = Path(__file__).parent
+            file, mime = {
+                "/cytoscape.js": (root / "vendor/cytoscape.min.js", "text/javascript"),
+                "/research.js": (root / "research.js", "text/javascript"),
+                "/dual-ma.py": (root.parent / "examples/dual_ma.py", "text/plain"),
+            }[self.path]
+            return self.reply(file.read_bytes(), mime=mime)
         if not self.authorized():
             return
         try:
-            if self.path=="/runs":
-                self.reply(repo.inspect())
+            if self.path=="/datasets":
+                self.reply(repo.datasets())
+            elif self.path=="/runs":
+                self.reply(repo.runs())
             elif self.path.startswith("/runs/"):
-                self.reply(repo.inspect(self.path[6:]))
+                from . import research
+                run = self.path[6:]
+                detail = research.detail(run)
+                if detail is None:
+                    raise KeyError(run)
+                self.reply(detail)
             else:
                 self.reply({"error":"unknown path"},404)
         except KeyError:
@@ -56,23 +70,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error":"请求大小超限"},413)
             body = json.loads(self.rfile.read(n))
             lease = self.server.lease
-            if self.path=="/claim":
-                # 调用repository.claim() 查出当前可以做哪一项
-                job = repo.claim(body["run"],body["worker"],lease,body["version"])
-                if job["status"]=="work":
-                    # 可做，则调用dispatch()决定输入形式
-                    job["inputs"] = pool.dispatch(job,self.server.inline_bytes)
-                self.reply(job)
-            elif self.path=="/checkpoint":
-                ok = repo.checkpoint(body["run"],body["name"],body["token"],body["index"],body["part"])
-                self.reply({"ok":ok},200 if ok else 409)
-            elif self.path in ("/beat","/finish","/error"):
+            if self.path=="/research/hosts":
+                from . import research
+                research.register(body["host"],body["slots"],body["memory"])
+                self.reply(research.demand(body.get("available")))
+            elif self.path=="/research/claim":
+                from . import research
+                self.reply(research.claim(body["host"],body["worker"],body["slot"],body["memory"],lease))
+            elif self.path=="/runs":
+                from . import research
+                self.reply({"run":research.submit(body["dataset"],body["strategies"])},201)
+            elif self.path in ("/beat","/error"):
                 ok = repo.update(body["run"],body["name"],body["token"],self.path[1:],lease,
-                                 body.get("result"),body.get("summary"),body.get("error",""))
+                                 body.get("error",""))
                 self.reply({"ok":ok},200 if ok else 409)
             else:
                 self.reply({"error":"unknown path"},404)
-        except (KeyError, ValueError, TypeError) as e:
+        except (KeyError, ValueError, TypeError, SyntaxError) as e:
             self.reply({"error":str(e)},400)
         except Exception:
             logging.exception("POST failed")
@@ -81,13 +95,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-# 多线程http服务
-def server(host,port,lease,inline):
+# 创建并配置 Master 的 HTTP 服务器,返回配置好的服务器
+def server(host,port,lease):
     secret = setting("TOKEN")
     if not secret:
         raise ValueError("请设置 QUANT_TOKEN")
     http = ThreadingHTTPServer((host,port),Handler)
-    http.secret, http.lease, http.inline_bytes = secret, lease, inline
+    http.secret, http.lease = secret, lease
     return http
 
 # worker的http服务
