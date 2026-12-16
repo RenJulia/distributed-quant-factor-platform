@@ -2,11 +2,12 @@ import hmac
 import json
 import logging
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.request import Request, urlopen
 
-from . import repository as repo
-from .config import setting
+from ..data import repository as repo
+from ..config import ROOT, setting
+
+WEB = ROOT / "quant" / "web"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -26,27 +27,28 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({"error":"令牌无效"},401)
         return False
 
-    # master处理浏览器工作台读取请求
+    # master处理浏览器工作台读取请求,(页面和脚本下载、数据集列表、批次列表、进度和结果查询)
     def do_GET(self):
         if self.path=="/":
-            return self.reply(Path(__file__).with_name("index.html").read_bytes(),mime="text/html")
-        if self.path in ("/cytoscape.js", "/research.js", "/dual-ma.py"):
-            root = Path(__file__).parent
+            return self.reply((WEB / "index.html").read_bytes(),mime="text/html")
+        if self.path in ("/cytoscape.js", "/research.js"):
             file, mime = {
-                "/cytoscape.js": (root / "vendor/cytoscape.min.js", "text/javascript"),
-                "/research.js": (root / "research.js", "text/javascript"),
-                "/dual-ma.py": (root.parent / "examples/dual_ma.py", "text/plain"),
+                "/cytoscape.js": (WEB / "vendor/cytoscape.min.js", "text/javascript"),
+                "/research.js": (WEB / "research.js", "text/javascript"),
             }[self.path]
             return self.reply(file.read_bytes(), mime=mime)
         if not self.authorized():
             return
         try:
-            if self.path=="/datasets":
+            if self.path == "/stock-examples":
+                root = ROOT / "examples"
+                self.reply([[p.name, p.read_text()] for p in sorted(root.glob("*.py"))])
+            elif self.path=="/datasets":
                 self.reply(repo.datasets())
             elif self.path=="/runs":
                 self.reply(repo.runs())
             elif self.path.startswith("/runs/"):
-                from . import research
+                from ..master import research
                 run = self.path[6:]
                 detail = research.detail(run)
                 if detail is None:
@@ -60,7 +62,7 @@ class Handler(BaseHTTPRequestHandler):
             logging.exception("GET failed")
             self.reply({"error":"数据访问失败"},500)
 
-    # master处理worker请求
+    # master将提交策略、机器登记、任务领取、续租、错误上报交给对应的后端函数。
     def do_POST(self):
         if not self.authorized():
             return
@@ -71,14 +73,18 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n))
             lease = self.server.lease
             if self.path=="/research/hosts":
-                from . import research
+                from ..master import research
                 research.register(body["host"],body["slots"],body["memory"])
                 self.reply(research.demand(body.get("available")))
             elif self.path=="/research/claim":
-                from . import research
+                from ..master import research
                 self.reply(research.claim(body["host"],body["worker"],body["slot"],body["memory"],lease))
+            elif self.path == "/research/preview":
+                from ..master import research
+                self.reply(research.preview(body["dataset"], body["strategies"]))
+            # 策略研究员前端后端衔接
             elif self.path=="/runs":
-                from . import research
+                from ..master import research
                 self.reply({"run":research.submit(body["dataset"],body["strategies"])},201)
             elif self.path in ("/beat","/error"):
                 ok = repo.update(body["run"],body["name"],body["token"],self.path[1:],lease,
@@ -104,7 +110,7 @@ def server(host,port,lease):
     http.secret, http.lease = secret, lease
     return http
 
-# worker的http服务
+# 启动器、worker的http服务
 def request(url, path, body=None):
     req = Request(url.rstrip("/") + "/" + path,
                   data=repo.encode(body).encode() if body is not None else None,

@@ -4,14 +4,14 @@ CREATE TABLE IF NOT EXISTS datasets (
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS runs (
- id CHAR(32) PRIMARY KEY, dataset VARCHAR(64) NOT NULL, top_k INT NOT NULL,
+ id CHAR(32) PRIMARY KEY, dataset VARCHAR(64) NOT NULL,
  created DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), finished DATETIME(6),
  FOREIGN KEY(dataset) REFERENCES datasets(id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS tasks (
  run_id CHAR(32) NOT NULL, name VARCHAR(80) NOT NULL, kind VARCHAR(20) NOT NULL,
- shard INT NOT NULL, priority_no INT NOT NULL, state VARCHAR(12) NOT NULL DEFAULT 'pending',
+ priority_no INT NOT NULL, state VARCHAR(12) NOT NULL DEFAULT 'pending',
  worker VARCHAR(120), token CHAR(32), expires DATETIME(6), attempts INT NOT NULL DEFAULT 0,
  error_text VARCHAR(500), result JSON,
  PRIMARY KEY(run_id,name), INDEX(run_id,state,priority_no),

@@ -26,3 +26,11 @@ class TaskAssignment:
             lease_seconds=reply["lease"],
             admitted_mb=reply.get("admitted_mb", fallback_budget),
         )
+
+
+@dataclass(frozen=True)
+class TaskSpec:
+    kind: str
+    selection_no: int
+    instrument_id: str | None
+    total_units: int

@@ -3,8 +3,8 @@ import json
 from pathlib import Path
 import threading
 
-from . import repository
-from .network import server
+from .data import repository
+from .common.network import server
 
 def bounded(low,high):
     def parse(s):
@@ -19,38 +19,36 @@ def main():
     p = argparse.ArgumentParser(description="分布式策略研究平台")
     commands = p.add_subparsers(dest="cmd",required=True)
     commands.add_parser("init")
-    s = commands.add_parser("import-market")
+    s = commands.add_parser("brazil")
     s.add_argument("dataset")
-    s.add_argument("file",type=Path)
-    s = commands.add_parser("french49")
-    s.add_argument("dataset")
-    s.add_argument("--start",default="1980-01-01")
-    s.add_argument("--end",default="2024-12-31")
-    s.add_argument("--archive",type=Path)
+    s.add_argument("--directory", type=Path, default=Path("data"))
+    s.add_argument("--manifest")
     s = commands.add_parser("launcher")
-    s.add_argument("--master",default="http://127.0.0.1:8765")
+    s.add_argument("--master",default="http://127.0.0.1:8767")
     s.add_argument("--host")
     s = commands.add_parser("serve")
     s.add_argument("--host",default="127.0.0.1")
-    s.add_argument("--port",type=int,default=8765)
+    s.add_argument("--port",type=int,default=8767)
     s.add_argument("--no-local-workers",action="store_true")
     s.add_argument("--lease",type=bounded(2,3600),default=30)
     s = commands.add_parser("worker")
     s.add_argument("--research-host",required=True)
     s.add_argument("--slot",type=int,default=0,help=argparse.SUPPRESS)
-    s.add_argument("--master",default="http://127.0.0.1:8765")
+    s.add_argument("--master",default="http://127.0.0.1:8767")
     s = commands.add_parser("show")
     s.add_argument("run")
     a = p.parse_args()
     if a.cmd=="init":
         repository.init()
-    elif a.cmd in ("import-market","french49"):
-        from . import market
-        rows, instruments = (market.import_csv(a.dataset,a.file) if a.cmd=="import-market"
-                             else market.import_french(a.dataset,a.start,a.end,a.archive))
-        print(f"{rows} 行 · {instruments} 个标的")
+    elif a.cmd=="brazil":
+        from .data import brazil
+        if repository.market_source(a.dataset):
+            raise ValueError("数据集已存在，请使用新版本编号")
+        source = a.manifest or brazil.prepare_archive(a.directory)
+        symbols, rows = brazil.register(a.dataset, source)
+        print(a.dataset, source, symbols, "个标的", rows, "条行情")
     elif a.cmd=="launcher":
-        from .launcher import launch
+        from .client.launcher import launch
         try:
             launch(a.master,threading.Event(),a.host)
         except KeyboardInterrupt:
@@ -61,7 +59,7 @@ def main():
             if a.no_local_workers:
                 http.serve_forever()
             else:
-                from .launcher import start
+                from .client.launcher import start
                 host = "127.0.0.1" if a.host=="0.0.0.0" else a.host
                 stop, thread = start(f"http://{host}:{http.server_port}")
                 try:
@@ -70,10 +68,10 @@ def main():
                     stop.set()
                     thread.join()
     elif a.cmd=="worker":
-        from .research_worker import work
+        from .client.research_worker import work
         work(a.master,a.research_host,a.slot)
     elif a.cmd=="show":
-        from .research import detail
+        from .master.research import detail
         result = detail(a.run)
         if result is None:
             p.error("未知批次")

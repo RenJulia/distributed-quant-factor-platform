@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>策略研究工作台</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#14283d;--muted:#55697c;--line:#dce4eb;--teal:#007567;--soft:#e5f6f1}
+body{margin:0;background:#f4f7fa;color:var(--ink);font:15px/1.6 system-ui,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1250px;margin:auto;padding:0 clamp(14px,3vw,40px) 48px}
+header,.row,.toolbar,nav,.toggle{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{padding:24px 0 18px}
+.brand{display:flex;align-items:center;gap:12px}
+h1,h2,h3,p{margin:0}h1{font-size:23px}h2{font-size:19px}h3{font-size:16px}
+nav{gap:26px;margin-bottom:22px;border-bottom:1px solid var(--line)}
+nav button{border:none;background:none;border-radius:0;color:var(--muted);padding:10px 3px;border-bottom:3px solid transparent}
+nav button[aria-current=true]{color:var(--teal);border-color:currentColor}
+section,.panel,dialog{background:white;border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 3px 10px #14344a05;min-width:0}
+section+section,.panel+.panel{margin-top:16px}
+section>h2,.panel>h2{margin-bottom:16px}
+label{display:grid;gap:6px;min-width:0;font-weight:550}
+button,select,input,textarea{font:inherit;color:inherit;background:white;border:1px solid #cbd7e0;border-radius:8px;padding:8px 12px;min-width:0;max-width:100%}
+button,summary{cursor:pointer;font-weight:600}
+button{white-space:nowrap}
+button:hover:not(:disabled){background:#eff7f6;color:var(--teal)}
+button.primary{background:var(--teal);color:white;border-color:var(--teal);padding-inline:20px}
+button.primary:hover:not(:disabled){background:#005e54;color:white}
+button:disabled{opacity:.48;cursor:default}
+:focus-visible{outline:3px solid #3f9fe0;outline-offset:2px}
+[hidden],p:empty,#groups:empty{display:none!important}
+input[type=checkbox],progress{accent-color:var(--teal)}
+textarea{font-family:monospace;resize:vertical}
+#token{width:210px}
+#error,#submit-status,.issue{color:#ab382b;overflow-wrap:anywhere}
+#error{width:100%}
+#submit-status{margin-top:12px}
+.muted,small,.hint,#meta,.strategy-card summary span{font-size:14px;color:var(--muted);font-weight:400}
+#submit-research{display:grid;grid-template-columns:minmax(285px,32%) minmax(0,1fr);gap:20px;align-items:start}
+aside{min-width:0}
+.step,.badge,.chip{display:inline-block;background:var(--soft);color:var(--teal);padding:3px 10px;border-radius:7px;font-size:13px;font-weight:600}
+.step{margin-right:9px}
+#datasets,#demo-strategy{width:100%}
+#drop{display:grid;justify-items:center;gap:5px;margin:16px 0 10px;border:1.5px dashed #86b7b2;background:#f4fbfa;border-radius:12px;padding:23px 8px;color:var(--teal);cursor:pointer}
+#drop:hover,#drop.over,#drop:focus-within{background:var(--soft);border-color:var(--teal)}
+#strategy-files{position:absolute;width:1px;height:1px;opacity:0;padding:0}
+.template{display:grid;gap:2px;width:100%;white-space:normal;text-align:left;padding:12px;background:#f7f9fb;border:0;margin:10px 0}
+.template b{float:right;color:var(--teal)}
+summary{color:var(--teal);overflow-wrap:anywhere}
+.guide{margin-top:16px}
+.guide p,.guide ol,dialog p{margin:10px 0}
+ol{padding-left:22px}
+code{overflow-wrap:anywhere}
+#editor{padding:24px}
+#empty{display:grid;justify-items:center;text-align:center;gap:10px;padding:74px 0;background:linear-gradient(#fff,#f8fafc);border-radius:12px}
+#empty svg{margin-bottom:8px}
+.strategy-card{position:relative;border:1px solid var(--line);border-radius:12px;margin-top:14px;overflow:hidden}
+.strategy-card summary{padding:14px 72px 14px 16px;color:var(--ink)}
+.strategy-card summary span{margin-left:12px}
+.strategy-card[open] summary{background:#f6f9fb}
+.remove{position:absolute;right:10px;top:9px;border:0;background:none;color:#985049;font-size:14px;padding:6px 8px}
+.params-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px}
+.params-grid input,textarea{width:100%}
+.visual-params,.json-params{padding:16px;font-size:14px}
+.toggle{gap:6px;font-weight:400;font-size:14px}
+#bulk-label{margin-top:16px;color:var(--muted)}
+.actions{margin-top:20px;padding-top:18px;border-top:1px solid var(--line);justify-content:flex-end}
+#runs{max-width:100%}
+progress{width:100%;height:10px;margin-top:12px}
+#status,#meta{margin-top:12px}
+.scroll{overflow:auto;max-height:420px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+td,th{text-align:left;padding:11px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+th{background:#f4f7fa;color:var(--muted);white-space:nowrap}
+#groups{margin-top:16px}
+#groups table{white-space:nowrap}
+#groups td:not(:first-child),#groups th:not(:first-child){text-align:right}
+#groups details{padding:12px 0;border-bottom:1px solid var(--line)}
+#groups summary{color:var(--ink)}
+#groups p,.note{margin-top:10px}
+.chip{margin:8px 6px 0 0;background:#edf3f8;color:#2c4d68}
+.fields{display:grid;grid-template-columns:minmax(80px,30%) minmax(0,1fr);margin:8px 0;overflow-wrap:anywhere}
+dt,dd{padding:6px;margin:0;border-bottom:1px solid #ebeff2;white-space:pre-wrap}
+dt{color:var(--muted)}
+dialog{width:min(1120px,95vw);max-height:90vh;color:inherit}
+dialog::backdrop{background:#14283d66}
+#preview-grid{margin-top:16px}
+.graph-panel{min-width:0;border:1px solid #dce8e3;border-radius:12px;overflow:hidden;background:white}
+.graph-panel:fullscreen{overflow:auto}
+.graph-panel:fullscreen .graph-canvas{height:78vh}
+.graph-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;padding:10px 12px 0}
+.graph-heading h3{font-size:16px;margin:0;overflow-wrap:anywhere}
+.graph-summary{font-size:13px;color:#176b5e;font-weight:650}
+.graph-canvas{height:clamp(340px,55vh,650px);background:radial-gradient(#dbe7e2 1px,transparent 1px) 0 0/16px 16px,#f7faf8;touch-action:none}
+.graph-toolbar{justify-content:space-between;margin-bottom:12px}
+.graph-controls{display:flex;gap:4px}
+.graph-controls button{min-height:34px;min-width:34px;padding:4px 9px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin:0;padding:0;list-style:none}
+.legend li{display:flex;align-items:center;gap:6px;font-size:13px}
+.swatch{width:11px;height:11px;border:1px solid #54807855;border-radius:50%}
+.stage-counts{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 12px 10px;color:#37544e;font-size:13px;font-weight:650}
+.node-detail.hint{margin:0;padding:8px 12px;overflow-wrap:anywhere}
+
+@media(max-width:850px){
+ #submit-research{grid-template-columns:1fr}
+ #empty{padding:26px 0}
+ #editor,section,.panel,dialog{padding:15px}
+ .strategy-card summary span{display:block;margin-left:18px}
+ #token{width: min(55vw,210px)}
+ .toolbar{gap:8px}
+}
+</style>
+<main>
+<header>
+<div class="brand"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#007567"/><path d="M9 28V18M20 28V10M31 28V15" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="9" cy="11" r="2.5" fill="#91ecd6"/></svg><h1>策略研究工作台</h1></div>
+<form id="connection" class="toolbar"><span id="connected" class="badge" hidden>已连接</span><input id="token" type="password" aria-label="访问令牌" placeholder="输入访问令牌" autocomplete="off" required><button id="connect">连接平台</button></form>
+<p id="error" role="alert"></p>
+</header>
+<nav><button id="edit-tab" aria-current="true">新建计算</button><button id="report-tab">进度与报告</button></nav>
+<form id="submit-research">
+<aside>
+<div class="panel">
+<h2><span class="step">01</span>选择行情</h2>
+<select id="datasets" aria-label="行情数据集" required><option value="">请先连接平台</option></select>
+</div>
+<div class="panel">
+<h2><span class="step">02</span>添加策略</h2>
+<label id="drop"><input id="strategy-files" type="file" multiple accept=".py">
+<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+选择文件或拖到这里<small>可信 .py 文件 · 每份 ≤ 256 KiB</small></label>
+<button type="button" id="demo-strategy" disabled>载入四个股票策略</button>
+</div>
+<div class="panel">
+<h3>我该下载哪个文件？</h3>
+<button class="template" id="download-custom" type="button">
+<span>标准策略模板（推荐）<b>↓ .py</b></span>
+<small>想写自己的公式、安排计算顺序或拆分任务，选这个。</small>
+</button>
+<button class="template" id="download-template" type="button">
+<span>因子选股示例<b>↓ .py</b></span>
+<small>沿用现成的选股和回测流程。只需改因子权重，上传后可调窗口和持股数。</small>
+</button>
+<details class="guide"><summary>标准策略模板怎么写？</summary>
+<p>两种文件选一份上传即可。标准模板可以直接试跑，默认统计有多少条有效的动量记录。</p>
+<ol>
+<li><strong>设参数。</strong>在文件开头改名称和默认窗口。<code>prepare</code> 检查网页填入的值，返回后面要用的参数。</li>
+<li><strong>排顺序。</strong>在 <code>workflow</code> 里用 <code>apply</code> 把步骤连起来。模板先清洗行情，再算动量、分组计数，最后汇总。</li>
+<li><strong>写公式。</strong>把 <code>count</code> 里的计数换成自己的算法，在 <code>summary</code> 里汇总结果，写好报告字段名。</li>
+<li><strong>保留入口。</strong>文件末尾的 <code>STRATEGY = MyStrategy()</code> 让平台找到你的策略。如果改了类名，这里也要同步改。</li>
+</ol>
+<details><summary>每一步怎么拆给不同的机器？</summary>
+<p>看这一步需要哪些数据，选择 <code>by</code> 的值。</p>
+<p><code>partition</code>　按股票分组。比如算 60 日动量，每只股票的历史放在一起。</p>
+<p><code>date</code>　按日期分组。比如每天选前 30 名，同一天的所有股票放在一起。</p>
+<p><code>all</code>　把各组结果交给一个任务。比如两组分别有 120 和 80 条记录，汇总得到 200 条。</p>
+</details>
+<p>保存为 UTF-8 编码的 .py 文件，上传后点「检查并预览依赖图」。确认步骤后再点「开始计算」。</p>
+</details>
+</div>
+</aside>
+<div class="panel" id="editor">
+<div class="row"><h2><span class="step">03</span>设置参数</h2><span class="badge" id="count">0 / 8 份文件</span></div>
+<div id="empty">
+<svg width="126" height="80" viewBox="0 0 126 80" fill="none" aria-hidden="true"><rect x="23" y="14" width="80" height="61" rx="8" fill="#e2ebf1" transform="rotate(-9 63 44)"/><rect x="29" y="7" width="80" height="61" rx="8" fill="#fff" stroke="#b9ceda"/><path d="M42 21H94M42 37H94M42 53H94" stroke="#b9ceda" stroke-width="3" stroke-linecap="round"/><path d="M54 21h1m24 16h1m-18 16h1" stroke="#007567" stroke-width="9" stroke-linecap="round"/></svg>
+<h3>添加策略后，在这里调整参数</h3>
+<p class="muted">第一次使用？载入示例即可体验完整流程。</p>
+</div>
+<div id="strategy-list"></div>
+<template id="strategy-template">
+<details class="strategy-card">
+<summary><strong></strong><span></span></summary>
+<button class="remove" type="button">移除</button>
+<div class="visual-params" hidden>
+<div class="params-grid"></div>
+
+</div>
+<label class="json-params">策略参数（JSON）
+<textarea rows="2" spellcheck="false">{}</textarea>
+<small>使用默认参数可保留 {}。同一策略的多组参数可填对象数组。</small></label>
+</details>
+</template>
+<label id="bulk-label" class="toggle" hidden><input type="checkbox" id="bulk-mode">批量填写参数（JSON）</label>
+<label id="bulk-params" hidden>批量参数（JSON）
+<textarea id="strategy-params" rows="2" spellcheck="false">{}</textarea>
+<small>单份策略可填多组参数数组。多份策略可填共用对象，或按文件顺序每份提供一个对象组成数组。启用时仅使用这里的参数。</small></label>
+
+<div class="toolbar actions"><small>预览和计算都会执行策略代码</small><button id="preview" type="submit" disabled>检查并预览依赖图</button><button id="submit-button" type="submit" class="primary" disabled>开始计算</button></div>
+<p id="submit-status" role="alert"></p>
+</div></form>
+<dialog id="preview-modal"><div class="row"><h2>依赖图预览</h2><button id="close-preview">返回设置</button></div><p>检查通过，尚未提交。双边框表示共用的计算步骤。</p><div id="preview-grid"></div></dialog>
+<div id="reports" hidden>
+<section><div class="row"><h2>计算批次</h2><div class="toolbar"><select id="runs" aria-label="计算批次"></select><button id="refresh" disabled>刷新</button>
+<label class="toggle"><input id="live" type="checkbox" checked>自动刷新</label></div></div>
+<p id="meta">连接平台后查看历史批次</p><progress id="bar" aria-label="已完成任务" value="0" max="1"></progress><p id="status"></p></section>
+<section id="results" hidden><h2>策略报告</h2><div id="groups"></div>
+<div id="metrics" hidden>
+<p class="note muted">模拟回测仅供研究。各策略起算日可能不同，行情未完整处理分红和拆股，缺失次日收益按零计算，收益可能偏高。</p>
+<details class="guide"><summary>这些指标怎么看？</summary>
+<p>累计收益是扣除换手成本后的总收益。最大回撤表示净值从此前高点到低点的最大跌幅。</p>
+<p>年化夏普衡量每单位波动对应的收益，按 252 个交易日、零无风险利率计算。日均换手是每天平均单边换仓比例，包含首次建仓。</p>
+<p>回测天数只统计计入收益的交易日。最后一个交易日只展示持仓。缺失或无法计算的指标显示为「—」。</p>
+</details></div></section>
+<section id="topology" hidden><h2>全局计算依赖</h2>
+<div class="toolbar graph-toolbar">
+<ul id="graph-legend" class="legend" aria-label="节点状态说明"></ul>
+</div>
+<div id="graph-grid"></div>
+<template id="graph-template">
+<article class="graph-panel">
+<div class="graph-heading">
+<h3></h3><span class="graph-summary"></span>
+<div class="graph-controls" role="group" aria-label="图形缩放">
+<button class="graph-zoom-out" type="button" aria-label="缩小">−</button>
+<button class="graph-zoom-in" type="button" aria-label="放大">+</button>
+<button class="graph-fit" type="button" aria-label="查看全图">全览</button><button type="button" class="expand">全屏</button>
+</div>
+</div>
+<p class="stage-counts"></p>
+<div class="graph-canvas" role="region"></div>
+<div class="node-detail hint scroll" aria-live="polite"></div>
+</article>
+</template>
+
+</section>
+<section><details><summary>任务与执行进程（Worker）</summary><div class="scroll" id="tasks"></div></details></section>
+</div></main>
+<script id="strategy-sample" type="text/plain">from factors.portfolio import Portfolio
+
+# 保留字段格式。窗口、持股上限和成本可以在网页调整。
+PARAMETER_SCHEMA = {
+  "title": "动量",
+  "fields": {
+    "mom": {
+      "label": "动量窗口（日）",
+      "type": "integer",
+      "default": 60,
+      "min": 2,
+      "max": 504
+    },
+    "vol": {
+      "label": "波动窗口（日）",
+      "type": "integer",
+      "default": 60,
+      "min": 2,
+      "max": 504
+    },
+    "liq": {
+      "label": "成交额窗口（日）",
+      "type": "integer",
+      "default": 20,
+      "min": 2,
+      "max": 504
+    },
+    "top": {
+      "label": "持股上限",
+      "type": "integer",
+      "default": 30,
+      "min": 1,
+      "max": 504
+    },
+    "cost_bps": {
+      "label": "换手成本（基点）",
+      "type": "integer",
+      "default": 10,
+      "min": 0,
+      "max": 1000
+    }
+  }
+}
+
+# 修改下面三个权重，分别对应动量、波动率和流动性。
+STRATEGY = Portfolio(PARAMETER_SCHEMA, {'mom': 0.6, 'vol': -0.2, 'liq': 0.2})
+</script>
+<script id="custom-sample" type="text/plain">from factors import clean, momentum
+
+# 1. 修改策略名称和默认窗口。上传后可在页面上调整窗口。
+PARAMETER_SCHEMA = {
+    "title": "动量覆盖统计",
+    "fields": {
+        "window": {"label": "窗口（日）", "type": "integer", "default": 60, "min": 2, "max": 504}
+    }
+}
+
+class MyStrategy:
+    title = PARAMETER_SCHEMA["title"]
+
+    # 2. 检查网页传入的参数，返回后续步骤使用的字典。
+    def prepare(self, params):
+        window = params.get("window", PARAMETER_SCHEMA["fields"]["window"]["default"])
+        if type(window) is not int or not 2 <= window <= 504:
+            raise ValueError("窗口须为 2 到 504 的整数")
+        return {"window": window}
+
+    # 3. 用 apply 安排步骤。这里的 data 代表行情，真正计算时才会读入数据。
+    def workflow(self, data, params):
+        prices = data.apply(clean, by="partition")
+        signal = prices.apply(momentum, by="partition", window=params["window"])
+        # 每组股票单独调用一次 count，再把各组的数字交给 summary。
+        counts = signal.apply(self.count, by="partition")
+        return counts.apply(self.summary, by="all")
+
+    # 4. 在这里写自己的公式。data 是这一组股票的动量表，height 是行数。
+    def count(self, data, params):
+        return data.height
+
+    # 5. 这里的 data 是各组数字组成的列表。例如 [120, 80] 会得到 200。
+    def summary(self, data, params):
+        return {"有效动量记录数": sum(data)}
+
+# 保留策略入口
+STRATEGY = MyStrategy()
+</script>
+<script src="/cytoscape.js"></script>
+<script src="/research.js"></script>
+<script>
+const el=id=>document.getElementById(id)
+let generation = 0
+let timer
+let running = false
+let lastTasks, lastRanking, currentRun, latestGraph
+
+async function get(path, body) {
+  const headers = {Authorization: 'Bearer ' + el('token').value}
+  const response = await fetch(path, body === undefined ? {headers} : {
+    method: 'POST', headers: {...headers, 'Content-Type':'application/json'}, body: JSON.stringify(body)
+  })
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error || '请求失败 ' + response.status)
+  return result
+}
+
+function node(tag, text) {
+  const element = document.createElement(tag)
+  element.textContent = text
+  return element
+}
+
+function table(headers, rows) {
+  const element = document.createElement('table')
+  const head = element.createTHead().insertRow()
+  headers.forEach(title => head.append(node('th', title)))
+  const body = element.createTBody()
+  for (const row of rows) {
+    const tr = body.insertRow()
+    row.forEach(value => tr.insertCell().textContent = value ?? '—')
+  }
+  return element
+}
+
+function render(data) {
+  const done = data.tasks.filter(task => task.state === 'done').length
+  const failed = data.tasks.filter(t => t.state === 'failed').length
+  const blocked = data.tasks.filter(t => t.state === 'blocked').length
+  el('results').hidden = false
+  running = data.tasks.some(task => !['done','failed','blocked'].includes(task.state))
+  el('bar').max = data.tasks.length
+  el('bar').value = done
+  el('status').textContent = '已完成 ' + done + ' / ' + data.tasks.length + ' 个任务' + (failed ? ' · '+failed+' 个失败 · '+blocked+' 个受阻' : '')
+  latestGraph = data
+  if (!el('reports').hidden) renderGraph(data, currentRun)
+  const tasks = JSON.stringify(data.tasks)
+  if (tasks !== lastTasks) {
+    const position = el('tasks').scrollTop
+    el('tasks').replaceChildren(table(['任务','状态','进度','Worker','尝试次数','错误'],
+      data.tasks.map(t => [[t.name,t.stage_label,t.instrument_id].filter(Boolean).join(' · '),
+        stateLabel[t.state] || t.state,t.total_units ? t.completed_units+' / '+t.total_units : null,
+        t.worker,t.attempts,t.error_text])))
+    el('tasks').scrollTop = position
+    lastTasks = tasks
+  }
+  renderResearchResults(data)
+}
+
+function schedule() {
+  clearTimeout(timer)
+  if (running && el('live').checked) timer = setTimeout(() => refresh(false), 1000)
+}
+
+async function refresh(list, selected) {
+  clearTimeout(timer)
+  const revision = ++generation
+  const select = el('runs')
+  try {
+    if (list) {
+      const [runs, datasets] = await Promise.all([get('/runs'),get('/datasets')])
+      if (revision !== generation) return
+      el('connected').hidden = false
+      el('connect').textContent = '重新连接'
+      el('demo-strategy').disabled = false
+      fillDatasets(datasets)
+      const previous = selected || select.value
+      select.replaceChildren(...runs.map(r => {
+        const option = new Option(r.created + ' · ' + r.dataset + ' · ' + r.id.slice(0,6),r.id)
+        option.dataset.description = ['行情截至 '+r.asof_date,r.stocks+' 个标的'].join(' · ')
+        return option
+      }))
+      if (runs.some(r => r.id === previous)) select.value = previous
+      el('refresh').disabled = false
+    }
+    if (!select.value || currentRun !== select.value) {
+      currentRun = select.value
+      latestGraph = null
+      running = false
+      lastTasks = lastRanking = undefined
+      renderGraph({}, '')
+      el('tasks').replaceChildren()
+      el('groups').replaceChildren()
+      el('results').hidden = true
+      el('meta').textContent = currentRun ? '正在读取批次…' : '暂无批次'
+      el('bar').value = 0
+      el('status').textContent = ''
+    }
+    if (select.value) {
+      const data = await get('/runs/' + select.value)
+      if (revision !== generation) return
+      el('meta').textContent = select.selectedOptions[0].dataset.description
+      render(data)
+    }
+    el('error').textContent = ''
+  } catch (error) {
+    if (revision === generation) {
+      el('error').textContent = error.message + '，请重试'
+      el('connected').hidden = true
+      running = false
+    }
+  } finally {
+    if (revision === generation) schedule()
+  }
+}
+
+function showReports(show) {
+  el('reports').hidden = !show
+  if (show && latestGraph) renderGraph(latestGraph,currentRun)
+  el('submit-research').hidden = show
+  el('edit-tab').setAttribute('aria-current', String(!show))
+  el('report-tab').setAttribute('aria-current', String(show))
+}
+el('edit-tab').onclick = () => showReports(false)
+el('report-tab').onclick = () => showReports(true)
+el('connection').onsubmit = event => {
+  event.preventDefault()
+  refresh(true)
+}
+el('refresh').onclick = () => refresh(true)
+el('runs').onchange = () => refresh(false)
+el('live').onchange = schedule
+function downloadTemplate(id, filename) {
+  const source = new Blob([el(id).textContent], {type:'text/plain;charset=utf-8'})
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(source)
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+el('download-template').onclick = () => downloadTemplate('strategy-sample','因子选股示例.py')
+el('download-custom').onclick = () => downloadTemplate('custom-sample','标准策略模板.py')
+bindResearchForm()
+</script></html>

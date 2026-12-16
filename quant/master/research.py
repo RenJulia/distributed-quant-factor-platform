@@ -1,48 +1,37 @@
 """Build research runs and coordinate scheduling and status views."""
 from uuid import uuid4
 
-from . import repository as repo
-from .graph import TaskGraph
-from .strategy_loader import strategy
+from ..data import repository as repo
+from . import planner
 
-# 输入数据集，参数列表；返回运行批次id
-def submit(dataset, selections):
+def _plan(dataset, selections):
     if not isinstance(selections, list) or not 1 <= len(selections) <= 8:
         raise ValueError("每批须包含 1 至 8 个策略配置")
+    from ..data.storage import stock_layout
+    source = repo.market_source(dataset)
+    if not source.startswith("parquet:"):
+        raise ValueError("请选择股票数据集")
+    version, partitions, calendar = stock_layout(source)
+    return planner.build(selections, partitions, calendar, version)
+
+
+def preview(dataset, selections):
+    """Validate and plan without creating a run or dispatching work."""
+    plan, nodes, graph = _plan(dataset, selections)
+    tasks = []
+    for name in graph.order:
+        spec = nodes[name]
+        stage = plan["stages"][spec.kind]
+        tasks.append(dict(name=name, kind=spec.kind, stage_label=stage["label"],
+                          uses=stage["uses"], selection_no=spec.selection_no,
+                          instrument_id=spec.instrument_id, state="preview"))
+    return dict(strategies=[s["title"] for s in plan["selections"]], tasks=tasks,
+                edges=[dict(parent=a, child=b) for a, b in graph.edges])
+
+# selections是策略列表
+def submit(dataset, selections):
+    definitions, nodes, graph = _plan(dataset, selections)
     run = uuid4().hex
-    definitions, deps, nodes = [], {}, {}
-    # 查询有哪些标的
-    instruments = repo.list_dataset_instruments(dataset)
-    if not instruments:
-        raise ValueError("请选择已导入的日行情数据集")
-    for ix, selection in enumerate(selections):
-        source, params = selection["source"], selection.get("params", {})
-        if not isinstance(params, dict):
-            raise ValueError("策略参数须为 JSON 对象")
-        # 获取上传策略代码实例
-        implementation = strategy(source)
-        prepared, units = implementation.prepare(params, min(row["observations"] for row in instruments))
-        evaluate = callable(getattr(implementation, "evaluate", None))
-        if type(units) is not int or units < 1:
-            raise ValueError("策略须返回正整数工作量")
-        definitions.append({"source":source, "params":prepared,
-                            "title":str(getattr(implementation, "title", "Python 策略"))[:100]})
-        terminals = []
-        for i, row in enumerate(instruments):
-            symbol = row["instrument_id"]
-            scan = f"s{ix+1}/compute-{i+1}"
-            deps[scan] = ()
-            nodes[scan] = ("compute", ix, symbol, units)
-            terminal = scan
-            if evaluate:
-                terminal = f"s{ix+1}/evaluate-{i+1}"
-                deps[terminal] = (scan,)
-                nodes[terminal] = ("evaluate", ix, symbol, 1)
-            terminals.append(terminal)
-        report = f"s{ix+1}/report"
-        deps[report] = terminals
-        nodes[report] = ("report", ix, None, 1)
-    graph = TaskGraph(deps)
     # 写入表
     repo.create_research_run(run, dataset, definitions, nodes, graph.order, graph.edges)
     return run

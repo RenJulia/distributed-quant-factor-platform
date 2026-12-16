@@ -1,0 +1,37 @@
+from factors.portfolio import Portfolio
+
+PARAMETER_SCHEMA = {
+  "title": "低风险",
+  "fields": {
+    "vol": {
+      "label": "波动窗口（日）",
+      "type": "integer",
+      "default": 60,
+      "min": 2,
+      "max": 504
+    },
+    "beta": {
+      "label": "贝塔窗口（日）",
+      "type": "integer",
+      "default": 252,
+      "min": 2,
+      "max": 504
+    },
+    "top": {
+      "label": "持股上限",
+      "type": "integer",
+      "default": 30,
+      "min": 1,
+      "max": 504
+    },
+    "cost_bps": {
+      "label": "换手成本（基点）",
+      "type": "integer",
+      "default": 10,
+      "min": 0,
+      "max": 1000
+    }
+  }
+}
+
+STRATEGY = Portfolio(PARAMETER_SCHEMA, {'vol': -0.6, 'beta': -0.4})

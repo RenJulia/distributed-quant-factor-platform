@@ -1,104 +1,63 @@
-# 面向大规模量化因子的策略计算架构
+# 巴西股票因子计算工作台
 
-基于 Python、MySQL 8.4 和 HTTP 的策略计算平台。研究员提交 Python 策略、日行情数据集和参数。工作台显示从计算、可选的后续评估到汇总结果的任务依赖，以及每个节点的进度。
+研究员选一个行情版本、添加 1 至 8 份 Python 策略配置，点击「开始计算」。同批策略共用一张 DAG，双边框标记共享阶段。点击报告节点高亮全部上游，点击阶段查看分片、状态和 Worker。图上减少的任务数按各策略单独建图之和计算，耗时还受机器与存储影响。
 
-## 研究员演示
+## 代码目录
 
-以下命令使用已配置的 Python 环境和 MySQL。
+| 目录 | 用途 |
+|---|---|
+| [quant/master/](quant/master/) | Master 创建批次、合并策略、构建 DAG 和调度任务 |
+| [quant/client/](quant/client/) | Launcher 管理本机进程，Worker 领取和执行任务 |
+| [quant/common/](quant/common/) | HTTP 通信、任务对象、策略加载与计算流程 |
+| [quant/data/](quant/data/) | MySQL 读写、建表脚本、行情导入与 Parquet 文件访问 |
+| [quant/web/](quant/web/) | 工作台页面、脚本和 Cytoscape.js |
+| [factors/](factors/) 与 [examples/](examples/) | 公共算子、组合计算模板和示例策略 |
+
+[命令入口](quant/__main__.py) 与配置仍在 `quant/` 下。策略需要合并多个输入时使用 `from quant.common.workflow import combine`。项目根目录的 `data/` 存放本地行情和计算结果，与存放读写代码的 `quant/data/` 分开。
+
+## 本机启动
+
+使用 Python 3.11 以上版本、Docker Compose 和 MySQL 8.4。在项目根目录执行以下命令。
 
 ```sh
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m quant.configure
+docker compose up -d db
+```
+
+等 MySQL 就绪后首次初始化。将 [BovDB 1.1 的 SQLite 归档](https://doi.org/10.7910/DVN/TMB4IG) 放在 `data/bovdb/10551779.db`。导入器校验固定版本 MD5，只读取 price 表中 ticker.id_type=1 的 SHARES 日线。
+
+```sh
 python -m quant init
-python -m quant french49 french49-demo --start 1980-01-01 --end 2024-12-31
-python -m quant serve
+python -m quant brazil brazil-v1
+POLARS_MAX_THREADS=1 QUANT_WORKER_CAPACITY=3 python -m quant serve
 ```
 
-打开 [研究工作台](http://127.0.0.1:8765)，填入 `QUANT_TOKEN` 并连接。选择数据集 `french49-demo`，上传 [双均线策略文件](examples/dual_ma.py) 或点「载入双均线示例」，填写参数后点「开始计算」。参数可写成 JSON 对象，也可以用对象数组为同一策略提交多组参数。多个策略文件可用一个公共对象，或者指定等长的参数对象数组。依赖图每秒更新，可缩放并点击各节点查看详情。
+已导入的版本跳过前两步。数据库使用 Compose 项目 quant-stocks，默认本机端口 33317，和旧库分离。已有共享目录可用 `python -m quant brazil 新编号 --manifest parquet:清单哈希` 注册，不覆盖已有编号。
 
-示例沿用 [Backtesting.py 的双均线交叉思路](https://kernc.github.io/backtesting.py/doc/examples/Quick%20Start%20User%20Guide.html)，以 [Kenneth French 49 个行业组合的公开日收益率](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/Data_Library/det_49_ind_port.html) 为输入。每个行业使用前 70% 的交易日选参数，后 30% 评估。以当日收盘信号决定下一交易日仓位，扣除配置的换仓成本。输出每个行业的均线窗口、样本外收益、最大回撤和夏普比率。导入时在数据集来源中保留下载文件的 SHA-256。可用 `--archive /path/to/download.zip` 复用同一份归档。
+打开 [工作台](http://127.0.0.1:8767/)，输入本机 .env 中的 QUANT_TOKEN，连接 Master，选 brazil-v1，点击「载入四个股票策略」并提交。也可以多选 examples 目录里的文件。所有进程须安装同版代码，使用同一 MySQL、令牌与共享读写目录（默认 data/shared，可设置 QUANT_DATA_ROOT）。异机部署时配置对应数据库地址、网络访问和文件挂载，运行 `python -m quant launcher --master http://主机:8767 --host 机器名`。仅向可信内网及可信研究员开放，上传源码会在 Master 和 Worker 执行。
 
-## 策略文件接口
+## 共享数据清单
 
-研究员提交一份 Python 源码、一个已导入的数据集和一组 JSON 参数。使用其他策略时，文件应在模块顶层导出名为 `STRATEGY` 的对象，并实现下列两个必需方法。源码上限为 256 KiB。Master 和 Worker 都会执行上传文件的顶层代码，因此入口面向可信研究员。策略使用的第三方依赖须预先安装在 Master 和执行机上。
+每个股票数据版本在 `data/shared/catalog/` 下有一份按内容哈希命名的 JSON 清单，保存股票分区列表和从行情提取的交易日历。多个批次共用同一份清单。MySQL 的 `research_submissions.definition` 只保存清单引用 `dataset_version`、本批日期分段 `dates`、策略配置和计算阶段。
 
-### 必需方法
+升级时请让 Master 和 Worker 同步使用新版代码，并确保 Master 能写入共享清单目录。已有的 `brazil-v1` 无需重新导入。首次提交时，若原清单缺少交易日历，Master 会生成带日历的新清单并把它的版本号写入新批次，保留原清单、数据集登记和历史批次。备份或迁移时请连同共享目录一起保留。
 
-- **`prepare(params, min_rows) → (prepared_params, total_units)`**。Master 在提交时调用。输入是研究员填写的参数字典，以及所选数据集中各标的行情条数的最小值。这里适合补默认值、校验参数和检查最短行情是否够用。返回可 JSON 序列化的计算配置，以及**单个标的**要完成的工作量。工作量必须是正整数。例如双均线返回 576 组窗口作为每个标的的总量。
-- **`compute(data, params, blocks, save) → dict`**。Worker 执行单标的计算任务时调用。这里的 `params` 是 `prepare()` 返回的计算配置。`data` 是该标的按交易日升序排列的行情列表，每行含 `instrument_id`、`trade_date`、`close_price` 和 `daily_return`。价格或收益率都可能为空，策略应检查它实际使用的字段。返回可 JSON 序列化的字典，平台会补上 `instrument_id`。
+## 四个示例
 
-### 可选方法和属性
+权重作用于当日每个因子各自有效股票的截面标准分。每个策略只对所需因子均有效的股票排序。参数可独立改动。
 
-- **`evaluate(data, params, upstream) → dict`**。为每个标的增加一个评估节点。`data` 和 `params` 与该标的计算节点一致，`upstream` 是该标的 `compute()` 的输出字典。适合用已选窗口做样本外评估。
-- **`summarize(results) → JSON 值`**。平台为每组策略建立一个最终汇总节点。若定义此方法，`results` 是所有标的的结果列表。有评估阶段时传入评估结果，否则传入计算结果。可在这里做截面排名或选前 K 名。省略该方法时，平台直接返回这个列表。
-- **`title`**。工作台显示的策略名称。
+|策略|默认评分|
+|---|---|
+|[动量](examples/momentum.py)|0.6 动量60 − 0.2 波动60 + 0.2 流动性20|
+|[低风险](examples/low_risk.py)|−0.6 波动60 − 0.4 贝塔252|
+|[反转](examples/reversal.py)|0.5 反转5 + 0.3 流动性20 − 0.2 波动60|
+|[多因子](examples/multi_factor.py)|0.3 动量60 − 0.2 波动60 − 0.2 贝塔252 + 0.2 流动性20 + 0.1 反转5|
 
-### 检查点与可运行的工作流
+动量为窗口复合收益，反转取负，波动用日收益样本标准差，流动性取日均成交额的自然对数，贝塔为与等权市场的滚动协方差除以市场方差。每日等权选前 30 只，同分按标的 ID 排序。选股后匹配次日收益，按调仓前漂移权重计算单边换手，默认每单位换手扣 10 个基点，首次建仓计入成本。按 252 日年化夏普，无风险利率设为零。最后一天仅列持仓。
 
-`blocks` 是该任务已经提交的 `(end_offset, value)` 序列，按累计完成位置排序。首次执行时为空。计算过程可调用 `save(end_offset, value)` 提交一个可 JSON 序列化的块结果。位置必须是递增整数，且不超过 `total_units`。续算时，策略需要读取此前的块结果，从最后一个位置继续。未提交检查点时，接手的 Worker 会从头计算这个节点。
+此演示用于验证计算复用。股票范围沿用源分类，价格用 close/factor，排除冲突键、无效价格和不相邻交易日收益，单日价格比在 [0.5, 2] 之外的收益记缺失。持仓缺失次日收益按 0 处理。未完整处理分红、拆并股、停牌、退市和成交约束，尤其反转策略可能产生极高的模拟收益。不同窗口的回测起点不同。示例只实现风格因子选股与回测，未估计完整 Barra 风险模型。
 
-平台目前生成「每个标的独立计算 → 可选的同标的评估 → 全部标的汇总」这两种路径。双均线参数扫描和「先算每个标的的动量，再全市场排名」可以直接接入。跨标的计算可以在最终汇总里进行。如果要「先汇总市场统计量，再把统计量发回各标的继续计算」，现有接口无法表达这条依赖。建图依据各方法是否存在和选择的数据集，平台不会从 Python 函数体推断任务依赖。
-
-### 最小示例
-
-可将下例直接保存成 `.py` 文件上传。它从每个标的最近 `window` 条日收益率计算累计收益，最后按动量排序，返回前 `top` 个。选择有完整日收益率的数据集，例如 `french49-demo`。页面参数可填 `{"window": 20, "top": 5}` 或使用默认值 `{}`。
-
-```python
-from math import prod
-
-
-class Momentum:
-    title = "日收益率动量"
-
-    def prepare(self, params, min_rows):
-        window = params.get("window", 20)
-        top = params.get("top", 5)
-        if type(window) is not int or not 1 <= window <= min_rows:
-            raise ValueError("window 必须为正整数且不能超过最短行情长度")
-        if type(top) is not int or top < 1:
-            raise ValueError("top 必须为正整数")
-        return {"window": window, "top": top}, 1
-
-    def compute(self, data, params, blocks, save):
-        if blocks:
-            return blocks[-1][1]
-        returns = [row["daily_return"] for row in data[-params["window"]:]]
-        if any(value is None for value in returns):
-            raise ValueError("动量计算需要最近窗口内的完整日收益率")
-        result = {
-            "momentum": prod(1 + value for value in returns) - 1,
-            "top": params["top"],
-        }
-        save(1, result)
-        return result
-
-    def summarize(self, results):
-        top = results[0]["top"]
-        return sorted(results, key=lambda row: (-row["momentum"], row["instrument_id"]))[:top]
-
-
-STRATEGY = Momentum()
-```
-
-需要样本外评估和多块续算时，可参考[双均线策略](examples/dual_ma.py)。
-
-### 导入行情
-
-`python -m quant import-market <数据集名> <CSV文件>` 导入日行情。必填列为 `instrument_id,trade_date`，每行至少提供 `close_price` 或 `daily_return` 中的一项，收益率用小数表示。日行情表 `daily_bars` 使用 `(dataset_id, instrument_id, trade_date)` 作为主键。French 数据保留日收益率，双均线在计算时自行构造净值序列。
-
-## 多机与容量
-
-Master 默认启动本机启动器。`serve --no-local-workers` 可将计算交给其它机器。远程机器配置相同令牌和共享 MySQL 连接后，执行 `python -m quant launcher --master http://<Master地址>:8765 --host <唯一机器名>`。执行机通过 HTTP 主动领取和续租，检查点与结果直接写共享 MySQL。节点恢复时只重算最后一个已提交块之后的工作。
-
-在 Mac 的 Docker Desktop 上，可以用容器模拟第二个执行节点。让本机 Master 和 Compose 的 `db` 服务保持运行。以下命令适用于 Master 监听 8766 的演示环境。
-
-```sh
-docker compose --profile docker-demo up -d --no-deps demo-worker
-```
-
-Compose 将项目 `.env` 中的令牌和数据库密码传给容器。容器通过 `host.docker.internal:8766` 访问同一 Master，并通过 Compose 网络访问现有 MySQL。它会以 `demo-docker` 登记，开放最多 2 个 Worker 槽位。Master 如果使用其它端口，可在启动命令前设置 `QUANT_DEMO_MASTER_URL`。打开工作台新提交双均线批次，在「任务与 Worker」中查看本机名和 `demo-docker/` 两种前缀。用 `docker compose --profile docker-demo stop demo-worker` 可只停止容器节点。两个节点共享同一台 Mac 的硬件，适合演示任务分发。
-
-用 `QUANT_WORKER_CAPACITY` 为每台机器配置固定的 Worker 上限（0 至 128，默认为可用 CPU 数与 8 中的较小值）。有就绪任务且内存有余量时，启动器补满进程。启动器和 Worker 根据操作系统及可用的 cgroup v2 内存信息检查余量，预留值由 `QUANT_RESERVE_MB` 设置（默认 256 MiB）。触及预留线时暂停领取新任务，内存恢复后自动继续。已经运行的任务可以继续提交检查点和结果。计算遇到 `MemoryError` 时释放租约，等该主机内存余量增加或由其他主机接手。进程被操作系统终止时，等租约过期后从已提交的检查点续算。
-
-## 安装与批次查询
-
-新环境先执行 `python -m quant.configure` 生成连接配置，再用 `docker compose up -d` 启动 MySQL。已有批次可通过 `python -m quant show <批次ID>` 查看。
+参见 [架构与策略接口](ARCHITECTURE.md)。验证命令为 `python -B -m unittest discover` 和 `node --check quant/web/research.js`。

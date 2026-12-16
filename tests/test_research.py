@@ -1,13 +1,12 @@
 from dataclasses import FrozenInstanceError
 from graphlib import CycleError
-from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 
-from quant import launcher, research, research_worker
-from quant.graph import TaskGraph
-from quant.strategy_loader import strategy
-from quant.tasks import TaskAssignment, TaskLease
+from quant.client import launcher, research_worker
+from quant.master import research
+from quant.master.graph import TaskGraph
+from quant.common.tasks import TaskAssignment, TaskLease
 
 
 class TaskGraphTests(unittest.TestCase):
@@ -23,28 +22,6 @@ class TaskGraphTests(unittest.TestCase):
             TaskGraph({"report": ("missing",)})
         with self.assertRaises(CycleError):
             TaskGraph({"a": ("b",), "b": ("a",)})
-
-
-class ResearchResumeTests(unittest.TestCase):
-    def test_dual_ma_resumes_from_last_committed_block(self):
-        path = Path(__file__).resolve().parents[1] / "examples/dual_ma.py"
-        sample = strategy(path.read_text())
-        series = [{"daily_return": (i % 13 - 5) / 1000} for i in range(300)]
-        params, units = sample.prepare({"variants": 12}, len(series))
-        self.assertGreater(units, 64)
-        blocks = []
-
-        def interrupt(offset, value):
-            blocks.append((offset, value))
-            raise InterruptedError
-
-        with self.assertRaises(InterruptedError):
-            sample.compute(series, params, (), interrupt)
-        new_offsets = []
-        resumed = sample.compute(series, params, blocks, lambda offset, value: new_offsets.append(offset))
-        expected = sample.compute(series, params, (), lambda *_: None)
-        self.assertEqual(resumed, expected)
-        self.assertEqual(new_offsets, [128, units])
 
 
 class TaskAssignmentTests(unittest.TestCase):

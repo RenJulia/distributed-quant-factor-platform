@@ -1,4 +1,4 @@
-name: quant-factor-lab
+name: quant-stocks
 services:
   db:
     image: mysql:8.4
@@ -8,7 +8,7 @@ services:
       MYSQL_PASSWORD: ${QUANT_DB_PASSWORD:?set QUANT_DB_PASSWORD}
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
     ports:
-      - "${QUANT_DB_BIND:-127.0.0.1}:${QUANT_DB_PORT:-33316}:3306"
+      - "${QUANT_DB_BIND:-127.0.0.1}:${QUANT_DB_PORT:-33317}:3306"
     volumes:
       - quant_data:/var/lib/mysql
   demo-worker:
@@ -28,9 +28,12 @@ services:
       QUANT_DB_NAME: quant
       QUANT_DB_PASSWORD: ${QUANT_DB_PASSWORD:?set QUANT_DB_PASSWORD}
       QUANT_WORKER_CAPACITY: "2"
-      QUANT_DEMO_MASTER_URL: ${QUANT_DEMO_MASTER_URL:-http://host.docker.internal:8766}
+      QUANT_DEMO_MASTER_URL: ${QUANT_DEMO_MASTER_URL:-http://host.docker.internal:8767}
     volumes:
       - ./quant:/app/quant:ro
+      - ./factors:/app/factors:ro
+      - ./examples:/app/examples:ro
+      - ./data/shared:/app/data/shared
       - ./requirements.txt:/app/requirements.txt:ro
     command:
       - sh

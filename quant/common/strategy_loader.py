@@ -9,6 +9,10 @@ def strategy(source):
     namespace = {"__name__": "research_strategy"}
     exec(compile(source, "<research strategy>", "exec"), namespace)
     implementation = namespace.get("STRATEGY")
-    if not all(callable(getattr(implementation, name, None)) for name in ("prepare", "compute")):
-        raise ValueError("策略文件需导出 STRATEGY，并实现 prepare 和 compute")
+    if implementation is None:
+        raise ValueError("缺少策略入口。请在文件末尾添加 STRATEGY = 你的策略类名()")
+    if not callable(getattr(implementation, "prepare", None)):
+        raise ValueError("缺少 prepare(self, params)。没有参数时可直接返回空字典 {}")
+    if not callable(getattr(implementation, "workflow", None)):
+        raise ValueError("缺少 workflow(self, data, params)。请按标准策略模板填写计算步骤并返回最终结果引用")
     return implementation

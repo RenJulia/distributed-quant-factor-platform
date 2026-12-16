@@ -1,0 +1,111 @@
+import hashlib
+import json
+import os
+from factors import clean, forward
+from factors.portfolio import Portfolio
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import polars as pl
+
+from quant.data import storage
+from quant.master import planner, research
+from quant.common.strategy_loader import strategy
+from quant.common.workflow import run_stage
+
+
+class BrazilTest(TestCase):
+    def test_calendar_and_partition_routing(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, QUANT_DATA_ROOT=tmp):
+            refs = [storage.save_frame(pl.DataFrame({"trade_date": dates, "instrument_id": [key]*len(dates)}),
+                                       "test") for key, dates in [("A",["01","03"]),("B",["02","03"])]]
+            source = """
+class S:
+
+    def prepare(self, params):
+        return params
+
+    def workflow(self, data, params):
+        return data.apply(self.copy, by="partition").apply(self.reduce, by="date")
+
+    def copy(self, data, params):
+        return data
+
+    def reduce(self, data, params):
+        return sorted(data["instrument_id"].to_list())
+STRATEGY=S()
+"""
+            version = storage.publish_manifest({"assets": {"stock": refs}})
+            with patch.object(storage, "trading_days", side_effect=AssertionError("重复扫描行情")):
+                version, parts, days = storage.stock_layout(version)
+            self.assertEqual(days, ["01","02","03"])
+            defs, nodes, graph = planner.build([dict(source=source)],parts,days,version)
+            self.assertEqual(set(defs), {"selections","stages","dates","dataset_version"})
+            self.assertEqual(defs["dataset_version"], version)
+            self.assertEqual(len(nodes),6)
+            outputs = {}
+            for name in graph.order:
+                n = nodes[name]
+                parents = [(nodes[p].kind,outputs[p]) for p in graph.dependencies[name]]
+                with patch.object(storage, "catalog", wraps=storage.catalog) as read_catalog:
+                    out = run_stage(strategy(source), defs, n.kind, parents, n.instrument_id)
+                if parents:
+                    read_catalog.assert_not_called()
+                else:
+                    read_catalog.assert_called_once_with(version)
+                if isinstance(out, pl.DataFrame):
+                    self.assertEqual(out["_previous_session"][-1],"02")
+                    old = dict(defs, calendar=days, partitions=parts, dataset_version="old")
+                    self.assertTrue(out.equals(run_stage(strategy(source), old, n.kind, parents, n.instrument_id)))
+                    out = storage.save_frame(out,"test")
+                outputs[name]=out
+            self.assertEqual(outputs["s1/report"],[["A"],["B"],["A","B"]])
+
+    def test_existing_dataset_shares_one_upgraded_manifest(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, QUANT_DATA_ROOT=tmp):
+            ref = storage.save_frame(pl.DataFrame({"trade_date":["02","01","02"]}), "test")
+            raw = json.dumps({"assets":{"stock":[ref]}}).encode()
+            key = hashlib.sha256(raw).hexdigest()
+            path = storage.path_for(f"catalog/{key}.json")
+            path.parent.mkdir()
+            path.write_bytes(raw)
+            with (patch.object(research.repo, "market_source", return_value="parquet:"+key),
+                  patch.object(research.repo, "create_research_run") as create,
+                  patch.object(pl, "scan_parquet", wraps=pl.scan_parquet) as scan):
+                example = Path(__file__).resolve().parents[1] / "examples/momentum.py"
+                for _ in range(2):
+                    research.submit("legacy", [{"source": example.read_text()}])
+            self.assertEqual(scan.call_count, 1)
+            first, second = [call.args[2] for call in create.call_args_list]
+            self.assertEqual(first, second)
+            self.assertNotIn("calendar", first)
+            self.assertNotIn("partitions", first)
+            shared = storage.catalog(first["dataset_version"])
+            self.assertEqual(shared["calendar"], ["01","02"])
+            self.assertEqual(shared["assets"]["stock"], [ref])
+            self.assertEqual(path.read_bytes(), raw)
+            self.assertEqual(len(list(path.parent.glob("*.json"))), 2)
+
+    def test_missing_session_and_conflicts_are_not_returns(self):
+        data = pl.DataFrame(dict(instrument_id=["A"]*4, ticker=["A"]*4, trade_date=["1","2","3","4"],
+                                 _previous_session=[None,"1","2","3"], volume=[1.]*4, factor=[1]*4,
+                                 close=[100,105,110,121], ambiguous=[False,True,False,False]))
+        prices = clean(data)
+        self.assertEqual(prices["ret"].to_list()[:2], [None,None])
+        self.assertAlmostEqual(forward(prices)["realized"][1], .1)
+        self.assertIsNone(forward(prices)["realized"][-1])
+
+    def test_rank_then_match_and_charge_turnover_across_dates(self):
+        model = Portfolio({"title":"test","fields":{}}, {"mom":1})
+        df = pl.DataFrame(dict(instrument_id=["A","B"]*3, trade_date=["1","1","2","2","3","3"],
+                               value=[1.,0.,0.,1.,0.,1.]))
+        returns = df.with_columns(ticker=pl.col("instrument_id"),
+                                  realized=pl.Series([None,.5,.5,.1,None,None]))
+        params = dict(top=1, cost_bps=10)
+        picks = model.rank(params,mom=df)
+        self.assertEqual(picks.sort("trade_date")["instrument_id"].to_list(), ["A","B","B"])
+        result = model.backtest(model.match(picks,returns,params),params)
+        self.assertAlmostEqual(result["cumulative"], .999*1.099-1)
+        self.assertEqual(result["days"],2)

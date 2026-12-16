@@ -8,11 +8,12 @@ from urllib.error import HTTPError, URLError
 
 from pymysql import OperationalError
 
-from . import repository as repo
+from ..data import repository as repo
 from .launcher import available_mb
-from .network import request
-from .strategy_loader import strategy
-from .tasks import TaskAssignment, TaskLease
+from ..common.network import request
+from ..common.strategy_loader import strategy
+from ..common.workflow import run_stage
+from ..common.tasks import TaskAssignment, TaskLease
 
 
 class LeaseLost(Exception):
@@ -75,27 +76,16 @@ def execute(url, host, task: TaskAssignment):
             if available_mb() == 0:
                 reject(lease, host, 0, "领取后可用内存不足")
                 return
-            # 策略定义、Aero 的行情、上游结果、已经保存的检查点
-            definition, series, upstream, blocks = repo.load_inputs(lease.run_id, lease.task_name)
-            implementation = strategy(definition["source"])
-            params = definition["params"]
-
-            def save(end, value):
-                if not repo.save_checkpoint(lease, end, value):
-                    raise LeaseLost
-                blocks.append((end,value))
-
-            if task.kind == "compute":
-                result = implementation.compute(series, params, tuple(blocks), save)
-            elif task.kind == "evaluate":
-                result = implementation.evaluate(series, params, upstream[0])
-            else:
-                summarize = getattr(implementation, "summarize", list)
-                result = summarize(upstream)
-            if task.instrument_id is not None:
-                if not isinstance(result, dict):
-                    raise ValueError("compute 和 evaluate 必须返回 JSON 对象")
-                result = dict(result, instrument_id=task.instrument_id)
+            from ..data.storage import save_frame
+            import polars as pl
+            plan, upstream = repo.load_inputs(lease.run_id, lease.task_name)
+            stage = plan["stages"][task.kind]
+            implementation = None
+            if stage["method"] is not None and "public" not in stage:
+                implementation = strategy(plan["selections"][stage["owner"]]["source"])
+            result = run_stage(implementation, plan, task.kind, upstream, task.instrument_id)
+            if isinstance(result, pl.DataFrame):
+                result = save_frame(result, f"results/{lease.run_id}/{task.kind}")
             if not repo.finish_task(lease, result):
                 raise LeaseLost
         except (LeaseLost, OperationalError):

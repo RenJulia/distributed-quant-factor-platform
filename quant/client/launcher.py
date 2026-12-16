@@ -10,12 +10,12 @@ from urllib.error import URLError
 
 import psutil
 
-from .config import setting
-from .network import request
+from ..config import setting
+from ..common.network import request
 
 MIB = 1024 * 1024
 
-# 取系统可用内存
+# 返回扣除预留量后的可用内存
 def available_mb():
     available = psutil.virtual_memory().available
     cgroup = Path("/sys/fs/cgroup")
@@ -27,10 +27,12 @@ def available_mb():
         pass
     return max(0, available // MIB - int(setting("RESERVE_MB", 256)))
 
-
+# 向 Master 报告机器容量并查询是否有就绪任务
 def launch(url, stop, host=None):
     host = host or socket.gethostname()
+    # 获取本机 CPU 数量
     cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    # 默认最多启动 8 个进程。如果用户手动配置了 worker 数，则使用用户设置的
     maximum = max(0, min(int(setting("WORKER_CAPACITY", min(8, cpus))), 128))
     children = {}
     try:

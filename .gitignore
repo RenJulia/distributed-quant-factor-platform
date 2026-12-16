@@ -11,3 +11,6 @@ __pycache__/
 /*.png
 /*.html
 .local-db-backups/
+
+# Local market archives and derived partitions
+/data/
