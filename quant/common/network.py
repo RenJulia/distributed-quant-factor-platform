@@ -30,7 +30,8 @@ class Handler(BaseHTTPRequestHandler):
     # master处理浏览器工作台读取请求,(页面和脚本下载、数据集列表、批次列表、进度和结果查询)
     def do_GET(self):
         if self.path=="/":
-            return self.reply((WEB / "index.html").read_bytes(),mime="text/html")
+            from ..web.presentation import index_page
+            return self.reply(index_page(), mime="text/html")
         if self.path in ("/cytoscape.js", "/research.js"):
             file, mime = {
                 "/cytoscape.js": (WEB / "vendor/cytoscape.min.js", "text/javascript"),
@@ -44,23 +45,25 @@ class Handler(BaseHTTPRequestHandler):
                 root = ROOT / "examples"
                 self.reply([[p.name, p.read_text()] for p in sorted(root.glob("*.py"))])
             elif self.path=="/datasets":
-                self.reply(repo.datasets())
+                self.reply([{k: row[k] for k in ("id", "stocks", "asof")} for row in repo.datasets()])
             elif self.path=="/runs":
-                self.reply(repo.runs())
+                self.reply([{k: row[k] for k in ("id", "dataset", "stocks", "asof_date", "created")}
+                            for row in repo.runs()])
             elif self.path.startswith("/runs/"):
                 from ..master import research
                 run = self.path[6:]
                 detail = research.detail(run)
                 if detail is None:
                     raise KeyError(run)
-                self.reply(detail)
+                from ..web.presentation import run_view
+                self.reply(run_view(detail))
             else:
                 self.reply({"error":"unknown path"},404)
         except KeyError:
             self.reply({"error":"未知批次"},404)
         except Exception:
             logging.exception("GET failed")
-            self.reply({"error":"数据访问失败"},500)
+            self.reply({"error":"暂时无法读取数据，请稍后重试"},500)
 
     # master将提交策略、机器登记、任务领取、续租、错误上报交给对应的后端函数。
     def do_POST(self):
@@ -72,16 +75,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"error":"请求大小超限"},413)
             body = json.loads(self.rfile.read(n))
             lease = self.server.lease
+            # 	Launcher	上报本机可用资源，询问任务需求
             if self.path=="/research/hosts":
                 from ..master import research
                 research.register(body["host"],body["slots"],body["memory"])
                 self.reply(research.demand(body.get("available")))
+            #Worker	申请领取任务
             elif self.path=="/research/claim":
                 from ..master import research
                 self.reply(research.claim(body["host"],body["worker"],body["slot"],body["memory"],lease))
             elif self.path == "/research/preview":
                 from ..master import research
-                self.reply(research.preview(body["dataset"], body["strategies"]))
+                from ..web.presentation import run_view
+                self.reply(run_view(research.preview(body["dataset"], body["strategies"])))
             # 策略研究员前端后端衔接
             elif self.path=="/runs":
                 from ..master import research
@@ -93,10 +99,14 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.reply({"error":"unknown path"},404)
         except (KeyError, ValueError, TypeError, SyntaxError) as e:
-            self.reply({"error":str(e)},400)
+            if self.path in ("/research/preview", "/runs"):
+                from ..web.presentation import strategy_error
+                self.reply({"error": strategy_error(e)}, 400)
+            else:
+                self.reply({"error":str(e)},400)
         except Exception:
             logging.exception("POST failed")
-            self.reply({"error":"调度服务异常"},500)
+            self.reply({"error":"暂时无法处理请求，请稍后重试"},500)
 
     def log_message(self, *args):
         pass

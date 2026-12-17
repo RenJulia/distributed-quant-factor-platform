@@ -30,6 +30,7 @@ def save_frame(frame, directory):
 
 
 def load_frame(ref, dates=None):
+    # polars扫描
     data = pl.scan_parquet(path_for(ref["parquet"]))
     if dates:
         data = data.filter(pl.col("trade_date").is_between(pl.lit(dates[0]),pl.lit(dates[1])))

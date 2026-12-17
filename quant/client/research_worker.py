@@ -25,6 +25,7 @@ def heartbeats(url, key, lease):
     stop = threading.Event()
 
     def heartbeat():
+        # 每10s发送一次心跳请求
         while not stop.wait(lease/3):
             try:
                 request(url,"beat",key)
@@ -47,6 +48,8 @@ def work(url, host, slot):
     worker = f"{host}/{slot}-{os.getpid()}"
     while True:
         try:
+            # 如果可用内存为零，等待 0.7 秒后重新检查。
+            # 如果有可用内存，向 Master 申请任务，并告知自己的可用内存。
             memory = available_mb()
             if memory == 0:
                 sleep(.7)
@@ -74,6 +77,7 @@ def execute(url, host, task: TaskAssignment):
     with heartbeats(url, key, task.lease_seconds):
         try:
             if available_mb() == 0:
+                # 领取后的退回机制
                 reject(lease, host, 0, "领取后可用内存不足")
                 return
             from ..data.storage import save_frame
@@ -83,9 +87,11 @@ def execute(url, host, task: TaskAssignment):
             implementation = None
             if stage["method"] is not None and "public" not in stage:
                 implementation = strategy(plan["selections"][stage["owner"]]["source"])
+            # 进入workflow.py,完成真正的计算
             result = run_stage(implementation, plan, task.kind, upstream, task.instrument_id)
             if isinstance(result, pl.DataFrame):
                 result = save_frame(result, f"results/{lease.run_id}/{task.kind}")
+                # 将结果parquet保存
             if not repo.finish_task(lease, result):
                 raise LeaseLost
         except (LeaseLost, OperationalError):

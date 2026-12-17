@@ -60,6 +60,7 @@ def claim(host, worker, slot, memory, lease):
     if (type(memory) is not int or memory < 0 or type(slot) is not int or slot < 0
             or not isinstance(worker, str) or not 1 <= len(worker) <= 120):
         raise ValueError("Worker 名称或内存预算无效")
+    # 查询这台机器是否仍然在线、计算槽位是否有效，以及当前有哪些尚未结束的批次。
     budget, runs = repo.claim_candidates(host, slot)
     if budget is None:
         return {"status":"wait"}
@@ -68,6 +69,7 @@ def claim(host, worker, slot, memory, lease):
         return {"status":"wait"}
     for run in runs:
         token = uuid4().hex
+        #领取任务
         task = repo.claim_task(run, host, worker, admitted, lease, token)
         if task is not None:
             return dict(task, status="work", run=run, token=token, lease=lease, admitted_mb=admitted)

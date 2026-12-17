@@ -1,6 +1,6 @@
 const stateLabel = {
-  preview:'待提交', waiting:'等待上游', pending:'排队', ready:'排队', offline:'等待执行机',
-  memory:'等待足够内存', running:'计算中', done:'已完成', failed:'失败', blocked:'上游失败'
+  preview:'待提交', waiting:'等待上游', pending:'排队', ready:'排队', offline:'等待计算资源',
+  memory:'等待可用资源', running:'计算中', done:'已完成', failed:'失败', blocked:'上游失败'
 }
 const stateColor = {
   preview:'#e1f3ef', waiting:'#e5eceb', pending:'#e5eceb', ready:'#e5eceb', offline:'#e5eceb',
@@ -119,7 +119,7 @@ function collectStrategies(entries) {
 function bindResearchForm() {
   const legend = [
     ['waiting','未开始（含排队）'], ['running','计算中'], ['done','已完成'],
-    ['memory','等待内存'], ['failed','失败或上游失败']
+    ['memory','等待可用资源'], ['failed','失败或上游失败']
   ]
   el('graph-legend').replaceChildren(...legend.map(([state,label]) => {
     const item = node('li','')
@@ -173,7 +173,7 @@ function bindResearchForm() {
   const example = el('demo-strategy')
   async function addStrategies(selected) {
     if (files.disabled || busy) return
-    if (entries.length + (selected.length || 4) > 8) {
+    if (entries.length + selected.length > 8) {
       status.textContent = '每批最多 8 组配置，本次未添加。'
       return
     }
@@ -188,6 +188,7 @@ function bindResearchForm() {
             return [file.name,source]
           }))
         : await get('/stock-examples')
+      if (entries.length + additions.length > 8) throw Error('每批最多 8 组配置，请先移除部分策略')
       additions.map(([name,source]) => ({name,source,schema:parameterSchema(source,name)}))
         .forEach(appendStrategy)
       bulk.checked = false
@@ -375,7 +376,7 @@ function drawGraph(view,tasks,edges) {
     ' 个任务 · 减少 '+saved+' 个（'+(100*saved/total).toFixed(1)+'%）'
   panel.querySelector('.stage-counts').textContent = plan.stages.length+' 个阶段 · '+
     plan.stages.filter(t => t.items[0].uses.length>1).length+' 个共享'+
-    (view.preview ? '' : ' · '+tasks.filter(t => t.state==='running').length+' 个分片计算中')
+    (view.preview ? '' : ' · '+tasks.filter(t => t.state==='running').length+' 组数据计算中')
   if (!view.graph) {
     const canvas = panel.querySelector('.graph-canvas')
     const graph = view.graph = cytoscape({
@@ -433,10 +434,10 @@ function showNode({graph,panel,titles}) {
   if (task?.items) {
     const items = task.items
     const top = detail.scrollTop
-    detail.replaceChildren(node('strong',task.stage_label+' · '+stateLabel[task.state]+' · '+items[0].uses.map(i => (i+1)+' '+titles[i]).join('、')),
-      view.preview ? node('p',items.map(t => t.instrument_id || t.name).join('、')) :
-      table(['任务','状态','进度','Worker','错误'],items.map(t => [t.instrument_id || t.name,
-        stateLabel[t.state],t.completed_units+' / '+t.total_units,t.worker,t.error_text])))
+    const summary = node('strong',task.stage_label+' · '+items[0].uses.map(i => titles[i]).join('、'))
+    const counts = new Map()
+    for (const {state} of items) counts.set(stateLabel[state],(counts.get(stateLabel[state]) || 0)+1)
+    detail.replaceChildren(summary,node('p',Array.from(counts,([label,n]) => label+' '+n+' 组').join(' · ')))
     detail.scrollTop = top
     return
   }
@@ -494,7 +495,7 @@ function renderResearchResults(data) {
         pending.className = 'issue'
         const stage = error.name === id ? '' : ' · '+error.stage_label
         pending.textContent = title+'　'+(error.name === id ? '报告生成失败' : '上游失败')+
-          stage+' · '+(error.error_text || '请查看任务详情')
+          stage+' · 请检查这一步的输入字段、参数和返回值'
       }
       details.push(pending)
       continue
@@ -527,4 +528,120 @@ function renderResearchResults(data) {
     target.append(wrap)
   }
   target.append(...details)
+}
+
+// Use the downloadable strategy itself for every excerpt in the walkthrough.
+function bindStrategyGuide() {
+  const guide = el('strategy-guide')
+  const tabs = guide.querySelectorAll('[data-page]')
+  const steps = guide.querySelectorAll('[data-step]')
+  const source = el('custom-sample').textContent
+  const method = name => {
+    const start = source.indexOf('    def '+name+'(')
+    const body = source.slice(start).split('\n')
+    const end = body.findIndex((line,i) => i > 0 && line.trim() && !line.startsWith('        '))
+    return body.slice(0,end < 0 ? undefined : end).join('\n').trimEnd().replace(/^    /gm,'')
+  }
+  const lines = method('workflow').split('\n').map(line => node('span',line))
+  el('guide-code').replaceChildren(...lines)
+  el('guide-methods').textContent = method('count')+'\n\n'+method('summary')
+  el('guide-params').textContent = source.slice(source.indexOf('PARAMETER_SCHEMA ='),source.indexOf('class MyStrategy')).trim()
+  const notes = [
+    ['prices =','行情 → 日收益率','clean 由平台提供。按股票分组清洗行情，保留每只股票的历史。prices 代表清洗结果。'],
+    ['m =','清洗后的行情 → 动量表 m','n 取自网页填写的窗口。momentum 用最近 n 个交易日的收益计算动量。它和波动率用同一份 prices，可以同时计算。'],
+    ['v =','清洗后的行情 → 波动率表 v','volatility 对最近 n 个交易日的收益计算标准差。它直接使用 prices，无需等待动量结果。'],
+    ['both =','动量表 m ＋ 波动率表 v → 每段的有效记录数','combine 把 m 交给 mom，把 v 交给 vol。两份结果都到齐后，自己编写的 count 按股票和日期匹配，返回这一段的记录数。'],
+    ['return counts','各段记录数 → 一份报告','summary 收到所有日期段的计数。假设两段分别有 120、80 条记录，报告就会显示「有效记录数 200」。']
+  ]
+  function selectStep(index) {
+    const [prefix,title,explanation] = notes[index]
+    steps.forEach((button,i) => button.setAttribute('aria-pressed',String(i===index)))
+    for (const line of lines) {
+      const text = line.textContent.trim()
+      line.classList.toggle('chosen',text.startsWith(prefix) || (index===3 && text.startsWith('counts =')))
+    }
+    el('step-note').replaceChildren(node('strong',title),node('p',explanation))
+  }
+  steps.forEach((button,i) => button.onclick = () => selectStep(i))
+  selectStep(0)
+  function showPage(name) {
+    tabs.forEach(tab => {
+      const current = tab.dataset.page === name
+      el(tab.dataset.page).hidden = !current
+      tab.setAttribute('aria-current',String(current))
+    })
+    guide.scrollTop = 0
+  }
+  tabs.forEach(tab => tab.onclick = () => showPage(tab.dataset.page))
+  guide.querySelector('[data-goto]').onclick = () => {
+    showPage('library')
+    el('function-search').focus()
+  }
+  el('open-guide').onclick = () => {
+    guide.showModal()
+    showPage('flow')
+  }
+  el('close-guide').onclick = () => guide.close()
+  el('guide-download').onclick = () => el('download-custom').click()
+  bindFunctionLibrary(JSON.parse(el('functions-data').textContent))
+}
+
+function codeExample(title, source) {
+  const block = node('div','')
+  const row = node('div','')
+  row.className = 'row'
+  const copy = node('button','复制')
+  const code = node('pre',source)
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(source)
+      copy.textContent = '已复制'
+    } catch {
+      const range = document.createRange()
+      range.selectNodeContents(code)
+      window.getSelection().removeAllRanges()
+      window.getSelection().addRange(range)
+      copy.textContent = '已选中，请手动复制'
+    }
+  }
+  row.append(node('strong',title),copy)
+  block.append(row,code)
+  return block
+}
+
+function bindFunctionLibrary(entries) {
+  const scopes = {partition:'按股票分组',date:'按日期分段',all:'整体汇总'}
+  const cards = entries.map(item => {
+    const card = node('details','')
+    const heading = node('summary',item.title)
+    const scope = node('span',scopes[item.scope])
+    scope.className = 'badge'
+    heading.append(scope,node('code',item.name))
+    const fields = node('dl','')
+    fields.className = 'fields'
+    const field = (key,value) => fields.append(node('dt',key),node('dd',value))
+    field('函数',item.name+'('+item.params.join(', ')+')')
+    if (item.inputs) field('输入',item.inputs)
+    if (item.params.includes('window')) field('窗口','window 是交易日数量。示例用 60，也可改为 params["window"]。')
+    if (item.output) field('输出',item.output)
+    field('分组','by="'+item.scope+'"')
+    card.append(heading,node('p',item.description),fields)
+    if (item.example) card.append(codeExample('文件开头',item.imports),codeExample('workflow 内的步骤',item.example))
+    return card
+  })
+  el('function-list').replaceChildren(...cards)
+  const search = el('function-search')
+  function filter() {
+    const term = search.value.trim().toLowerCase()
+    let found = 0
+    cards.forEach((card,i) => {
+      const item = entries[i]
+      card.hidden = ![item.name,item.title,item.description,scopes[item.scope]].join(' ').toLowerCase().includes(term)
+      if (!card.hidden) found++
+    })
+    el('function-count').textContent = !entries.length ? '函数库暂不可用，请刷新页面' :
+      found ? found+' 个函数' : '没有匹配的函数，请换个关键词'
+  }
+  search.oninput = filter
+  filter()
 }

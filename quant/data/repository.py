@@ -36,6 +36,7 @@ def init():
 
 
 def lock_run(cursor, run):
+    # FOR UPDATE 会给当前批次对应的数据库记录加锁。
     cursor.execute("SELECT id FROM runs WHERE id=%s FOR UPDATE", (run,))
     cursor.fetchone()
 
@@ -92,7 +93,11 @@ def datasets():
                      ORDER BY id""")
         return list(c)
 
-
+# runs	批次编号、数据集、起止时间	
+# research_submissions	策略源码、参数、完整计算计划
+# tasks	任务状态、执行者、结果、尝试次数	
+# research_task_specs	每个任务对应的策略和分区	
+# edges	任务之间的依赖关系
 def create_research_run(run, dataset, definitions, nodes, order, edges):
     with transaction() as c:
         c.execute("INSERT INTO runs(id,dataset) VALUES (%s,%s)", (run,dataset))
@@ -165,6 +170,7 @@ def claim_task(run, host, worker, memory, lease_seconds, token):
                       WHERE t.run_id=%s AND ({READY})
                       AND (j.host IS NULL OR j.budget_mb<%s)
                       ORDER BY t.priority_no LIMIT 1""", (host,run,memory))
+        # 按拓扑排序编号下发任务
         task = c.fetchone()
         if task is None:
             return None

@@ -7,7 +7,7 @@ from ..common.strategy_loader import strategy
 from ..common.tasks import TaskSpec
 from ..common.workflow import Workflow
 
-# 输入策略源码，股票分区，交易日历，行情版本
+# 输入selections（策略源码，参数），股票分区，交易日历，行情版本
 def build(selections, blocks, days, dataset_version):
     if not days:
         raise ValueError("股票行情为空")
@@ -27,10 +27,11 @@ def build(selections, blocks, days, dataset_version):
         title = str(getattr(impl, "title", "Python 策略"))[:100]
         plan["selections"].append(dict(source=source, title=title, params=prepared))
         aliases = {"bars": "bars"}
-        # 创建worflow
+        # 创建worflow，建图
         for local, stage in Workflow(impl).build(prepared).items():
             stage["inputs"] = {arg: aliases[ref] for arg, ref in stage["inputs"].items()}
             key = f"g{len(stages)+1}"
+            
             if "public" in stage:
                 # All strategies in a run share one immutable set of partitions and date boundaries.
                 signature = json.dumps([dataset_version, stage["public"], stage["version"],
@@ -48,10 +49,11 @@ def build(selections, blocks, days, dataset_version):
             aliases[local] = key
             stages[key] = dict(stage, owner=ix, uses=[ix])
     nodes, deps = {}, {}
+    # 任务展开
     _expand(stages, {"partition": blocks, "date": ranges}, nodes, deps)
     return plan, nodes, TaskGraph(deps)
 
-# 将步骤展开为任务
+# 将步骤按照partition展开为任务
 def _expand(stages, partitions, nodes, deps):
     expanded = {}
     for key, stage in stages.items():

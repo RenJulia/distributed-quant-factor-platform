@@ -2,6 +2,8 @@
 
 研究员选一个行情版本、添加 1 至 8 份 Python 策略配置，点击「开始计算」。同批策略共用一张 DAG，双边框标记共享阶段。点击报告节点高亮全部上游，点击阶段查看分片、状态和 Worker。图上减少的任务数按各策略单独建图之和计算，耗时还受机器与存储影响。
 
+[从上传到报告的流程图与策略接口](docs/strategy-walkthrough.md) · [逐函数输入输出](docs/functions.md) · [Topk-Dropout 试跑与复现](docs/strategy-walkthrough.md#demo)
+
 ## 代码目录
 
 | 目录 | 用途 |

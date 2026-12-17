@@ -82,6 +82,46 @@ dt,dd{padding:6px;margin:0;border-bottom:1px solid #ebeff2;white-space:pre-wrap}
 dt{color:var(--muted)}
 dialog{width:min(1120px,95vw);max-height:90vh;color:inherit}
 dialog::backdrop{background:#14283d66}
+#strategy-guide{width:min(920px,96vw);padding:0;overflow-wrap:anywhere;overscroll-behavior:contain}
+.guide-head{position:sticky;top:0;z-index:1;background:white;padding:18px 26px 0}
+.guide-head nav{margin:8px 0 0}
+.guide-page{padding:22px 26px 28px}
+.guide-page h3{font-size:18px}
+.guide-page p{line-height:1.75}
+.guide-page details{border-bottom:1px solid var(--line);padding:13px 0}
+.guide-page summary{color:var(--ink)}
+.guide-page li{margin:14px 0}
+.guide-page code{background:#eff5f6;color:#175a58;padding:2px 4px;border-radius:4px}
+.guide-page pre{overflow:auto;background:#14283d;color:#edf6ff;padding:15px;border-radius:10px;font:14px/1.7 ui-monospace,monospace;tab-size:4}
+#guide-code span{display:block;min-width:max-content;padding:0 10px;border-left:3px solid transparent}
+#guide-code{padding:14px 0;display:grid;grid-template-columns:minmax(max-content,1fr)}
+#guide-code .chosen{background:#22505a;color:#b6ffdf;border-color:#65e8c5}
+.flow-map,.flow-map div{display:flex;align-items:center;justify-content:center;gap:10px}
+.flow-map{background:#f3f7fa;border-radius:12px;padding:16px;margin:16px 0;color:var(--teal)}
+.flow-map div{flex-direction:column;gap:6px}
+.flow-map button[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}
+#step-note{padding:14px 18px;background:var(--soft);color:#154c47;border-radius:10px;margin-bottom:20px}
+#step-note p{margin:4px 0}
+#function-search{flex:1;min-width:min(280px,100%)}
+#function-list summary code{margin-left:10px}
+#function-list .badge{float:right}
+#function-list pre{white-space:pre-wrap}
+#function-list .row button{font-size:13px;padding:4px 10px}
+#function-list .fields{grid-template-columns:80px minmax(0,1fr)}
+.guide-next{color:var(--teal);margin-top:18px}
+#open-guide{width:100%;white-space:normal}
+@media(max-width:680px){
+ .guide-head{padding:12px 14px 0}
+ .guide-head nav{gap:10px}
+ .guide-head nav button{font-size:14px}
+ .guide-page{padding:16px 14px}
+ .flow-map{flex-direction:column;gap:4px;padding:10px}
+ .flow-map div{flex-direction:row}
+ .flow-map span{transform:rotate(90deg);line-height:1}
+ .flow-map button{padding:5px 10px}
+ #function-list summary code{display:block;background:none;margin:0 0 0 12px}
+ #guide-code{font-size:12px}
+}
 #preview-grid{margin-top:16px}
 .graph-panel{min-width:0;border:1px solid #dce8e3;border-radius:12px;overflow:hidden;background:white}
 .graph-panel:fullscreen{overflow:auto}
@@ -126,34 +166,21 @@ dialog::backdrop{background:#14283d66}
 <label id="drop"><input id="strategy-files" type="file" multiple accept=".py">
 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
 选择文件或拖到这里<small>可信 .py 文件 · 每份 ≤ 256 KiB</small></label>
-<button type="button" id="demo-strategy" disabled>载入四个股票策略</button>
+<button type="button" id="demo-strategy" disabled>载入示例策略</button>
 </div>
 <div class="panel">
-<h3>我该下载哪个文件？</h3>
+<h3>策略说明</h3>
+<p class="muted">每份策略只需一个 .py 文件。</p>
 <button class="template" id="download-custom" type="button">
-<span>标准策略模板（推荐）<b>↓ .py</b></span>
-<small>想写自己的公式、安排计算顺序或拆分任务，选这个。</small>
+<span>下载标准策略模板<b>↓ .py</b></span>
+<small>可直接运行。示范如何并行计算动量和波动率，再合并结果。</small>
 </button>
+<button type="button" id="open-guide">策略编写指南与公共函数库</button>
+<details class="guide"><summary>更多示例</summary>
 <button class="template" id="download-template" type="button">
 <span>因子选股示例<b>↓ .py</b></span>
-<small>沿用现成的选股和回测流程。只需改因子权重，上传后可调窗口和持股数。</small>
-</button>
-<details class="guide"><summary>标准策略模板怎么写？</summary>
-<p>两种文件选一份上传即可。标准模板可以直接试跑，默认统计有多少条有效的动量记录。</p>
-<ol>
-<li><strong>设参数。</strong>在文件开头改名称和默认窗口。<code>prepare</code> 检查网页填入的值，返回后面要用的参数。</li>
-<li><strong>排顺序。</strong>在 <code>workflow</code> 里用 <code>apply</code> 把步骤连起来。模板先清洗行情，再算动量、分组计数，最后汇总。</li>
-<li><strong>写公式。</strong>把 <code>count</code> 里的计数换成自己的算法，在 <code>summary</code> 里汇总结果，写好报告字段名。</li>
-<li><strong>保留入口。</strong>文件末尾的 <code>STRATEGY = MyStrategy()</code> 让平台找到你的策略。如果改了类名，这里也要同步改。</li>
-</ol>
-<details><summary>每一步怎么拆给不同的机器？</summary>
-<p>看这一步需要哪些数据，选择 <code>by</code> 的值。</p>
-<p><code>partition</code>　按股票分组。比如算 60 日动量，每只股票的历史放在一起。</p>
-<p><code>date</code>　按日期分组。比如每天选前 30 名，同一天的所有股票放在一起。</p>
-<p><code>all</code>　把各组结果交给一个任务。比如两组分别有 120 和 80 条记录，汇总得到 200 条。</p>
-</details>
-<p>保存为 UTF-8 编码的 .py 文件，上传后点「检查并预览依赖图」。确认步骤后再点「开始计算」。</p>
-</details>
+<small>沿用现成的选股和回测流程，只需调整因子权重和参数。</small>
+</button></details>
 </div>
 </aside>
 <div class="panel" id="editor">
@@ -185,6 +212,63 @@ dialog::backdrop{background:#14283d66}
 <div class="toolbar actions"><small>预览和计算都会执行策略代码</small><button id="preview" type="submit" disabled>检查并预览依赖图</button><button id="submit-button" type="submit" class="primary" disabled>开始计算</button></div>
 <p id="submit-status" role="alert"></p>
 </div></form>
+<dialog id="strategy-guide" aria-labelledby="guide-title">
+<div class="guide-head">
+<div class="row"><h2 id="guide-title">策略编写指南</h2><button id="close-guide" type="button">关闭</button></div>
+<nav aria-label="指南目录">
+<button data-page="flow" aria-current="true">计算流程</button>
+<button data-page="library">公共函数库</button>
+<button data-page="file">文件与提交</button>
+</nav>
+</div>
+<div class="guide-page" id="flow">
+<h3>示例 · 有多少条记录同时具备动量和波动率？</h3>
+<p>同一只股票在两个交易日都有这两项指标，就算两条记录。点击下方步骤，查看模板中对应的代码。</p>
+<div class="flow-map" aria-label="模板计算流程">
+<button data-step="0">清洗行情</button><span>→</span>
+<div><button data-step="1">计算动量</button><button data-step="2">计算波动率</button></div><span>→</span>
+<button data-step="3">合并计数</button><span>→</span><button data-step="4">汇总报告</button>
+</div>
+<pre id="guide-code" aria-label="模板中的 workflow 函数"></pre>
+<div id="step-note" aria-live="polite"></div>
+<h3>怎样把步骤连起来？</h3>
+<p><code>上一步.apply(函数名, by=分组方式)</code> 声明下一步。第一个参数写公共函数名（如 <code>clean</code>）或自己的方法（如 <code>self.count</code>），不加括号。公共函数需要的额外参数直接写在后面，如 <code>window=60</code>。</p>
+<p><code>combine(mom=m, vol=v)</code> 把两条分支的结果分别命名为 <code>mom</code> 和 <code>vol</code>。接着用 <code>.apply(self.count, ...)</code> 指定接收它们的函数。输入可以超过两个，每个名字都要与函数的参数对应。</p>
+<details><summary>怎么选 by？</summary>
+<p><code>partition</code> 按股票分组，保留每只股票的历史。读取原始行情从这里开始。</p>
+<p><code>date</code> 按日期分段，同一天的所有股票放在一起。上一步的表格要保留交易日列 <code>trade_date</code>。</p>
+<p><code>all</code> 一次处理所有组。各组的表按行拼接，数字会组成列表。</p>
+<p>公共函数使用函数库标明的分组方式。自己写的函数按需要选择。</p></details>
+<details><summary>没有现成函数，自己的公式写在哪？</summary>
+<p>把函数写在 <code>MyStrategy</code> 类里。单个输入用 <code>data</code> 接收，多个输入使用 <code>combine</code> 中取的名字。额外参数从 <code>params</code> 读取。</p>
+<pre id="guide-methods"></pre>
+<p>模板用股票编号和交易日匹配两张表。两边都有的记录才计入总数。中间结果可用 Polars 表或可用 JSON 表示的值，最后返回便于阅读的报告字典。</p>
+</details>
+<button class="guide-next" data-goto="library">查找可直接使用的计算函数 →</button>
+</div>
+<div class="guide-page" id="library" hidden>
+<h3>选择一个函数，查看输入、输出和写法</h3>
+<p>把导入语句放到文件开头，计算步骤放进 <code>workflow</code>。示例从原始行情开始，已有的步骤只需写一次。把最后得到的变量传给下一步，再汇总成报告。</p>
+<div class="row"><input id="function-search" type="search" placeholder="搜索名称或用途，例如「动量」「beta」" aria-label="搜索公共函数"><span id="function-count" class="muted" role="status"></span></div>
+<div id="function-list"></div>
+</div>
+<div class="guide-page" id="file" hidden>
+<h3>一个策略只需上传一份 .py 文件</h3>
+<p>先下载标准模板，直接试跑一次。改写时保留下面三个部分。</p>
+<ol>
+<li><strong>检查参数 · prepare(self, params)</strong><p>网页输入窗口 20 天，函数收到 <code>{"window": 20}</code>。补齐默认值并检查范围，返回参数字典。没有参数时返回 <code>{}</code>。</p></li>
+<li><strong>安排步骤 · workflow(self, data, params)</strong><p><code>data</code> 代表原始行情，<code>params</code> 是上一步确认的参数。用 <code>apply</code> 和 <code>combine</code> 写出先后关系。这里拿到的是结果引用，读取表格和计算数值请放在自己的计算函数里。</p>
+<p>用 <code>return</code> 指定最终结果。需要多个输出时可以返回 <code>combine(a=x, b=y)</code>。只有生成最终结果需要的步骤才会执行。</p></li>
+<li><strong>保留文件末尾的策略入口</strong><pre>STRATEGY = MyStrategy()</pre>类名可以改，等号右边跟着改。左边保留大写的 <code>STRATEGY</code>。</li>
+</ol>
+<details><summary>如何让网页自动生成参数输入框？</summary>
+<p>保留模板开头的 <code>PARAMETER_SCHEMA</code>。每项填写名称、类型和默认值，可加上下限。支持整数、整数列表、数字和文本。使用双引号，末项后不加逗号，最后的右大括号顶格。省略这段时在页面填写 JSON。</p>
+<pre id="guide-params"></pre></details>
+<h3>提交前先预览</h3>
+<p>选择行情，上传 UTF-8 编码的文件（最多 256 KiB），调整参数后点击「检查并预览依赖图」。预览会运行文件开头的代码并检查步骤关系，请只上传可信文件。确认无误后点「开始计算」，在「进度与报告」查看结果。</p>
+<button class="primary" id="guide-download">下载标准策略模板 .py</button>
+</div>
+</dialog>
 <dialog id="preview-modal"><div class="row"><h2>依赖图预览</h2><button id="close-preview">返回设置</button></div><p>检查通过，尚未提交。双边框表示共用的计算步骤。</p><div id="preview-grid"></div></dialog>
 <div id="reports" hidden>
 <section><div class="row"><h2>计算批次</h2><div class="toolbar"><select id="runs" aria-label="计算批次"></select><button id="refresh" disabled>刷新</button>
@@ -220,7 +304,7 @@ dialog::backdrop{background:#14283d66}
 </template>
 
 </section>
-<section><details><summary>任务与执行进程（Worker）</summary><div class="scroll" id="tasks"></div></details></section>
+
 </div></main>
 <script id="strategy-sample" type="text/plain">from factors.portfolio import Portfolio
 
@@ -269,53 +353,60 @@ PARAMETER_SCHEMA = {
 # 修改下面三个权重，分别对应动量、波动率和流动性。
 STRATEGY = Portfolio(PARAMETER_SCHEMA, {'mom': 0.6, 'vol': -0.2, 'liq': 0.2})
 </script>
-<script id="custom-sample" type="text/plain">from factors import clean, momentum
+<script id="custom-sample" type="text/plain">from factors import clean, momentum, volatility, KEYS
+from quant.common.workflow import combine
 
-# 1. 修改策略名称和默认窗口。上传后可在页面上调整窗口。
+# 可选。使用 JSON 格式，最后一个右大括号顶格。
 PARAMETER_SCHEMA = {
-    "title": "动量覆盖统计",
+    "title": "动量与波动率覆盖统计",
     "fields": {
         "window": {"label": "窗口（日）", "type": "integer", "default": 60, "min": 2, "max": 504}
     }
 }
 
+
 class MyStrategy:
     title = PARAMETER_SCHEMA["title"]
 
-    # 2. 检查网页传入的参数，返回后续步骤使用的字典。
+    # 必需。输入一组运行参数，返回补齐默认值的字典。无参数策略可返回 {}。
     def prepare(self, params):
+        if params.keys() - {"window"}:
+            raise ValueError("本模板仅支持 window 参数")
         window = params.get("window", PARAMETER_SCHEMA["fields"]["window"]["default"])
         if type(window) is not int or not 2 <= window <= 504:
             raise ValueError("窗口须为 2 到 504 的整数")
         return {"window": window}
 
-    # 3. 用 apply 安排步骤。这里的 data 代表行情，真正计算时才会读入数据。
+    # 必需。data 代表原始行情。m 和 v 都从 prices 开始，互相无需等待。
     def workflow(self, data, params):
         prices = data.apply(clean, by="partition")
-        signal = prices.apply(momentum, by="partition", window=params["window"])
-        # 每组股票单独调用一次 count，再把各组的数字交给 summary。
-        counts = signal.apply(self.count, by="partition")
+        n = params["window"]
+        m = prices.apply(momentum, by="partition", window=n)
+        v = prices.apply(volatility, by="partition", window=n)
+        both = combine(mom=m, vol=v)
+        counts = both.apply(self.count, by="date")
         return counts.apply(self.summary, by="all")
 
-    # 4. 在这里写自己的公式。data 是这一组股票的动量表，height 是行数。
-    def count(self, data, params):
-        return data.height
+    # 自定义方法。mom 和 vol 对应 combine 中的名字，都是该日期段的真实表格。
+    def count(self, mom, vol, params):
+        return mom.join(vol, on=KEYS, how="inner").height
 
-    # 5. 这里的 data 是各组数字组成的列表。例如 [120, 80] 会得到 200。
+    # 输入各日期段的整数列表。输出可直接展示的 JSON 报告。
     def summary(self, data, params):
-        return {"有效动量记录数": sum(data)}
+        return {"有效记录数": sum(data)}
 
-# 保留策略入口
+
 STRATEGY = MyStrategy()
 </script>
 <script src="/cytoscape.js"></script>
+<script type="application/json" id="functions-data">[]</script>
 <script src="/research.js"></script>
 <script>
 const el=id=>document.getElementById(id)
 let generation = 0
 let timer
 let running = false
-let lastTasks, lastRanking, currentRun, latestGraph
+let lastRanking, currentRun, latestGraph
 
 async function get(path, body) {
   const headers = {Authorization: 'Bearer ' + el('token').value}
@@ -356,16 +447,6 @@ function render(data) {
   el('status').textContent = '已完成 ' + done + ' / ' + data.tasks.length + ' 个任务' + (failed ? ' · '+failed+' 个失败 · '+blocked+' 个受阻' : '')
   latestGraph = data
   if (!el('reports').hidden) renderGraph(data, currentRun)
-  const tasks = JSON.stringify(data.tasks)
-  if (tasks !== lastTasks) {
-    const position = el('tasks').scrollTop
-    el('tasks').replaceChildren(table(['任务','状态','进度','Worker','尝试次数','错误'],
-      data.tasks.map(t => [[t.name,t.stage_label,t.instrument_id].filter(Boolean).join(' · '),
-        stateLabel[t.state] || t.state,t.total_units ? t.completed_units+' / '+t.total_units : null,
-        t.worker,t.attempts,t.error_text])))
-    el('tasks').scrollTop = position
-    lastTasks = tasks
-  }
   renderResearchResults(data)
 }
 
@@ -388,7 +469,7 @@ async function refresh(list, selected) {
       fillDatasets(datasets)
       const previous = selected || select.value
       select.replaceChildren(...runs.map(r => {
-        const option = new Option(r.created + ' · ' + r.dataset + ' · ' + r.id.slice(0,6),r.id)
+        const option = new Option(r.created + ' · ' + r.dataset,r.id)
         option.dataset.description = ['行情截至 '+r.asof_date,r.stocks+' 个标的'].join(' · ')
         return option
       }))
@@ -399,9 +480,8 @@ async function refresh(list, selected) {
       currentRun = select.value
       latestGraph = null
       running = false
-      lastTasks = lastRanking = undefined
+      lastRanking = undefined
       renderGraph({}, '')
-      el('tasks').replaceChildren()
       el('groups').replaceChildren()
       el('results').hidden = true
       el('meta').textContent = currentRun ? '正在读取批次…' : '暂无批次'
@@ -450,6 +530,7 @@ function downloadTemplate(id, filename) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
+bindStrategyGuide()
 el('download-template').onclick = () => downloadTemplate('strategy-sample','因子选股示例.py')
 el('download-custom').onclick = () => downloadTemplate('custom-sample','标准策略模板.py')
 bindResearchForm()

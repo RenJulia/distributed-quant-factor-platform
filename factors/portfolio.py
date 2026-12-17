@@ -57,6 +57,7 @@ class Portfolio:
         return scores.sort([DAY, "score", ID], descending=[False, True, False]).group_by(
             DAY, maintain_order=True).head(params["top"])
 
+    #将每天实际持有的股票与对应的次日收益匹配起来
     def match(self, picks, returns, params):
         # Keep an empty row for trading days with no eligible stocks.
         dates = returns.select(DAY).unique()

@@ -9,9 +9,10 @@ from ..data.storage import load_frame, stock_layout
 
 
 @dataclass(frozen=True)
+# 一个计算结果的引用
 class DataRef:
     workflow: "Workflow"# 平台记录的策略流程
-    key: str # 计算
+    key: str # 本步计算引用的数据来源
 
     def apply(self, method, *, by, label=None, **options):
         return self.workflow.add(method, by, {"data": self}, label, options)
@@ -19,16 +20,16 @@ class DataRef:
     def __bool__(self):
         raise ValueError("建图时不能根据尚未计算的数据判断条件")
 
-
+# 多个计算结果的引用
 @dataclass(frozen=True)
 class Inputs:
     refs: dict
-    # 接收研究员的计算要求，整理好参数，转交给 add()
+    # 接收研究员的多个引用参数，转交给 add()
     def apply(self, method, *, by, label=None, **options):
         first = next(iter(self.refs.values()))
         return first.workflow.add(method, by, self.refs, label, options)
 
-
+# 输入的引用对象个数不限
 def combine(**refs):
     """Bind named inputs to the next method's keyword arguments."""
     if not refs or not all(isinstance(ref, DataRef) for ref in refs.values()):
