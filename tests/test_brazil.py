@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sqlite3
 from factors import clean, forward
 from factors.portfolio import Portfolio
 from pathlib import Path
@@ -10,13 +11,30 @@ from unittest.mock import patch
 
 import polars as pl
 
-from quant.data import storage
+from quant.data import brazil, market, storage
 from quant.master import planner, research
 from quant.common.strategy_loader import strategy
 from quant.common.workflow import run_stage
 
 
 class BrazilTest(TestCase):
+    def test_market_units_and_default_columns(self):
+        with sqlite3.connect(":memory:") as db:
+            db.executescript("""
+                CREATE TABLE price(id_ticker,date,open,high,low,average,close,buy_offer,business,
+                                   sell_offer,amount_stock,volume,factor);
+                CREATE TABLE ticker(id_ticker,ticker,id_type);
+                INSERT INTO ticker VALUES(1,'AAA',1);
+                INSERT INTO price VALUES(1,'2020-01-02',8,12,7,9,11,8,5,9,100,900,2);
+            """)
+            frame = market.standardize(next(brazil._bovdb(db)).with_columns(ambiguous=False), "bovdb")
+        self.assertEqual(frame.select("volume","amount","business","buy_offer").row(0), (100.,900.,5,8.))
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, QUANT_DATA_ROOT=tmp):
+            ref = dict(storage.save_frame(frame, "test"), market="bovdb")
+            bars = market.load_bars(ref)
+            self.assertTrue(bars.equals(frame))
+            self.assertEqual(bars.select("volume","amount","factor").row(0), (100.,900.,2.))
+
     def test_calendar_and_partition_routing(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, QUANT_DATA_ROOT=tmp):
             refs = [storage.save_frame(pl.DataFrame({"trade_date": dates, "instrument_id": [key]*len(dates)}),
@@ -74,7 +92,7 @@ STRATEGY=S()
             with (patch.object(research.repo, "market_source", return_value="parquet:"+key),
                   patch.object(research.repo, "create_research_run") as create,
                   patch.object(pl, "scan_parquet", wraps=pl.scan_parquet) as scan):
-                example = Path(__file__).resolve().parents[1] / "examples/momentum.py"
+                example = Path(__file__).resolve().parents[1] / "examples/subtasks/momentum.py"
                 for _ in range(2):
                     research.submit("legacy", [{"source": example.read_text()}])
             self.assertEqual(scan.call_count, 1)
@@ -90,7 +108,7 @@ STRATEGY=S()
 
     def test_missing_session_and_conflicts_are_not_returns(self):
         data = pl.DataFrame(dict(instrument_id=["A"]*4, ticker=["A"]*4, trade_date=["1","2","3","4"],
-                                 _previous_session=[None,"1","2","3"], volume=[1.]*4, factor=[1]*4,
+                                 _previous_session=[None,"1","2","3"], volume=[1.]*4, amount=[100.]*4, factor=[1]*4,
                                  close=[100,105,110,121], ambiguous=[False,True,False,False]))
         prices = clean(data)
         self.assertEqual(prices["ret"].to_list()[:2], [None,None])

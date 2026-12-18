@@ -3,12 +3,12 @@ from inspect import signature
 
 from . import OPERATORS
 
-
+# 给研究员看如何使用平台接口
 _PANEL = "每只股票每天一个有效因子值，列为 instrument_id、trade_date、value。"
 _PRICES = "clean 返回的行情表 prices"
 _DOCS = {
     "clean": ("行情清洗", "剔除有冲突的记录，计算相邻交易日的收益率。", "原始行情 data",
-              "instrument_id、trade_date、ticker、volume、ret。ret 是当日收益率，缺失时为空。"),
+              "instrument_id、trade_date、ticker、volume（成交量）、amount（成交额）、ret（当日收益率）。"),
     "momentum": ("动量", "计算窗口内的复合收益率。", _PRICES, _PANEL),
     "volatility": ("波动率", "计算窗口内日收益率的样本标准差。", _PRICES, _PANEL),
     "liquidity": ("流动性", "计算窗口内日均成交额的自然对数。", _PRICES, _PANEL),
@@ -46,9 +46,9 @@ def _example(name):
         steps.append(name)
     if any(step not in OPERATORS for step in steps):
         return "", ""
-    imports = "from factors import " + ", ".join(steps)
+    imports = "from quant.api import " + ", ".join(steps)
     if name == "beta":
-        imports += "\nfrom quant.common.workflow import combine"
+        imports += ", combine"
     lines = []
     for step in steps:
         fn, scope, _ = OPERATORS[step]

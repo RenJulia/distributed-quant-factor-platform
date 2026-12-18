@@ -4,9 +4,9 @@ https://qlib.readthedocs.io/en/latest/component/strategy.html
 """
 import polars as pl
 
-from factors import DAY, ID, KEYS, clean, forward, momentum, volatility, liquidity, standardize
-from factors.portfolio import Portfolio
-from quant.common.workflow import combine
+from quant.api import DAY, ID, KEYS, clean, forward, momentum, volatility, liquidity, standardize
+from quant.api import Portfolio
+from quant.api import combine
 
 PARAMETER_SCHEMA = {
     "title": "Topk-Dropout 轮换",
@@ -21,7 +21,7 @@ PARAMETER_SCHEMA = {
     }
 }
 
-# 继承portifolio类，更新rotation类
+# 继承 Portfolio 的持仓匹配和回测方法，自定义评分与轮换
 class Rotation(Portfolio):
     def prepare(self, params):
         p = super().prepare(params)

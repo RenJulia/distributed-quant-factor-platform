@@ -41,11 +41,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return
         try:
-            if self.path == "/stock-examples":
-                root = ROOT / "examples"
+            if self.path in ("/stock-examples", "/independent-examples"):
+                group = "subtasks" if self.path == "/stock-examples" else "independent"
+                root = ROOT / "examples" / group
                 self.reply([[p.name, p.read_text()] for p in sorted(root.glob("*.py"))])
             elif self.path=="/datasets":
-                self.reply([{k: row[k] for k in ("id", "stocks", "asof")} for row in repo.datasets()])
+                from ..data.market import dictionary
+                self.reply([dict(id=row["id"], stocks=row["stocks"], asof=row["asof"],
+                                 fields=dictionary(row["source"])) for row in repo.datasets()])
             elif self.path=="/runs":
                 self.reply([{k: row[k] for k in ("id", "dataset", "stocks", "asof_date", "created")}
                             for row in repo.runs()])

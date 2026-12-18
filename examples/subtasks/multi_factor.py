@@ -1,7 +1,7 @@
-from factors.portfolio import Portfolio
+from quant.api import Portfolio
 
 PARAMETER_SCHEMA = {
-  "title": "动量",
+  "title": "多因子",
   "fields": {
     "mom": {
       "label": "动量窗口（日）",
@@ -17,10 +17,24 @@ PARAMETER_SCHEMA = {
       "min": 2,
       "max": 504
     },
+    "beta": {
+      "label": "贝塔窗口（日）",
+      "type": "integer",
+      "default": 252,
+      "min": 2,
+      "max": 504
+    },
     "liq": {
       "label": "成交额窗口（日）",
       "type": "integer",
       "default": 20,
+      "min": 2,
+      "max": 504
+    },
+    "rev": {
+      "label": "反转窗口（日）",
+      "type": "integer",
+      "default": 5,
       "min": 2,
       "max": 504
     },
@@ -41,4 +55,4 @@ PARAMETER_SCHEMA = {
   }
 }
 
-STRATEGY = Portfolio(PARAMETER_SCHEMA, {'mom': 0.6, 'vol': -0.2, 'liq': 0.2})
+STRATEGY = Portfolio(PARAMETER_SCHEMA, {'mom': 0.3, 'vol': -0.2, 'beta': -0.2, 'liq': 0.2, 'rev': 0.1})

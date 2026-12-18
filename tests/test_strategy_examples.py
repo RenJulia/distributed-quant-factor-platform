@@ -26,7 +26,7 @@ class StrategyExamples(TestCase):
             for symbol in ["A", "B"]:
                 frame = pl.DataFrame(dict(instrument_id=[symbol]*4, ticker=[symbol]*4,
                     trade_date=["01","02","03","04"], close=[100.,110.,120.,130.],
-                    factor=[1]*4, volume=[2.]*4, ambiguous=[False]*4))
+                    factor=[1]*4, volume=[2.]*4, amount=[200.]*4, ambiguous=[False]*4))
                 parts.append(storage.save_frame(frame, "input"))
             version = storage.publish_manifest({"assets": {"stock": parts}})
             _, blocks, days = storage.stock_layout(version)
@@ -41,7 +41,7 @@ class StrategyExamples(TestCase):
             self.assertEqual(outputs["s1/report"], {"有效记录数": 4})
 
     def test_rotation_limit_and_shared_inputs(self):
-        source = (ROOT / "demos/qlib_topk.py").read_text()
+        source = (ROOT / "examples/subtasks/qlib_topk.py").read_text()
         impl = strategy(source)
         with self.assertRaises(ValueError):
             impl.prepare({"drop": 3, "top": 2})

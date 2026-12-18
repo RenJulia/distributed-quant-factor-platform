@@ -89,6 +89,7 @@ def execute(url, host, task: TaskAssignment):
                 implementation = strategy(plan["selections"][stage["owner"]]["source"])
             # 进入workflow.py,完成真正的计算
             result = run_stage(implementation, plan, task.kind, upstream, task.instrument_id)
+            #Polars DataFrame 用 Parquet 存，其他形式存为 JSON
             if isinstance(result, pl.DataFrame):
                 result = save_frame(result, f"results/{lease.run_id}/{task.kind}")
                 # 将结果parquet保存

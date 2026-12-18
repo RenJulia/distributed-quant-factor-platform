@@ -6,6 +6,15 @@
 
 研究员提交策略、数据集编号和参数。Master 把同批策略合并为一张有向无环图（DAG），空闲的 Worker 主动领取前置条件已满足的任务。工作台按计算阶段展示进度和报告。
 
+![研究工作台、Master、Client 和共享存储之间的任务与数据流](docs/platform-architecture.png)
+
+[下载 16:9 高清汇报图](docs/platform-architecture.png) · [五个策略的计算逻辑](#五个示例策略) · [验证记录](PROGRESS.md)
+
+**读图顺序**　上方沿 HTTP 请求看策略如何变成任务，下方沿共享存储看真实数据如何传递。Master 保存计划，Worker 直接读取大表。图中的 Client 数量表示可扩展的部署方式，本次实测在一台机器上完成。
+
+<details>
+<summary>展开模块级架构图（Mermaid 可编辑）</summary>
+
 ```mermaid
 flowchart TB
     USER["量化研究员"] --> UI["前端研究工作台<br/>index.html / research.js"]
@@ -60,7 +69,15 @@ flowchart TB
         PARQUET[("共享 Parquet 文件<br/>行情与大规模中间结果")]
     end
 
-    UI -->|"提交策略、数据集编号和参数"| MASTER
+    SOURCE["BovDB 日线"] --> IMPORT["brazil.py · 归档导入或清单登记"]
+    CN["中证成分股名单 + Qlib 社区日线"] --> PREP["prepare_qlib.py · 格式转换"]
+    PREP --> STORAGE
+    PREP -->|"清单引用"| IMPORT
+    IMPORT --> STORAGE
+    IMPORT --> REPO
+    GUIDE["catalog.py · 算子说明"] --> VIEW["presentation.py · 研究员视图"]
+    VIEW --> UI
+    UI -->|"预览或提交策略、数据集编号和参数"| MASTER
     MASTER -->|"返回任务图、进度和报告"| UI
     CLIENTS -->|"上报容量、领取任务、报告存活和错误"| MASTER
     MASTER -->|"响应领取请求，返回任务和领取凭证"| CLIENTS
@@ -89,17 +106,20 @@ flowchart TB
     style DATABASE fill:#F0FDF4,stroke:#86EFAC,color:#14532D
 ```
 
+</details>
+
 图中的 **Client** 代表一台计算机器。每台机器运行一个 Launcher 和多个 Worker，数量按机器配置确定。图中合并了集群对外的连线。实际运行时，Launcher 和每个 Worker 各自向 Master 发起 HTTP 请求，Master 通过响应返回信息。Client 内部无需额外的转发服务。
 
 ## 模块职责
 
 架构图按运行角色分组，源码按职责分包。`quant/master/` 负责规划和调度，`quant/client/` 负责本机进程和任务执行。`quant/common/` 存放两端共用的通信、任务对象和策略接口。图中的 `network.py` 由 Master 处理 HTTP 请求，Launcher 和 Worker 使用同一模块的 `request()` 发起请求。
 
-[命令入口](quant/__main__.py) 保持在包根目录。策略通过 `from quant.common.workflow import combine` 引用[流程模块](quant/common/workflow.py)中的多输入接口。
+[命令入口](quant/__main__.py) 保持在包根目录。策略通过 `from quant.api import combine` 引用[流程模块](quant/common/workflow.py)中的多输入接口。
 
 | 模块 | 对应代码 | 主要职责 |
 |---|---|---|
 | 研究工作台 | [index.html](quant/web/index.html)、[research.js](quant/web/research.js) | 读取策略文件，生成参数表单，提交批次，按阶段展示 DAG、分片进度和报告 |
+| 研究员视图 | [presentation.py](quant/web/presentation.py)、[catalog.py](factors/catalog.py) | 生成算子说明与调用示例，筛选浏览器可见的进度、错误和报告字段。完整诊断由命令行 show 查询 |
 | HTTP 通信 | [network.py](quant/common/network.py) | 接收请求、校验令牌、调用相应的后端函数，并提供 Launcher 和 Worker 使用的请求函数 |
 | 批次管理与调度 | [research.py](quant/master/research.py) | 创建批次，登记机器容量，统计可领取任务，处理领取请求，区分节点等待原因 |
 | 策略加载 | [strategy_loader.py](quant/common/strategy_loader.py) | 加载可信 Python 源码，检查 `STRATEGY` 是否提供 `prepare` 和 `workflow` |
@@ -123,6 +143,7 @@ flowchart TB
 | 发起方 | HTTP 接口 | 发送内容 | Master 返回 |
 |---|---|---|---|
 | 工作台 | `GET /datasets`、`GET /stock-examples` | 查询数据集或示例策略 | 可选数据版本或示例文件名和源码 |
+| 工作台 | `POST /research/preview` | 数据集与策略配置 | 返回阶段、任务与依赖供预览，不创建批次 |
 | 工作台 | `POST /runs` | 数据集编号 `dataset` 和 1 至 8 组 `strategies`，每组含 `source` 与可选的 `params` | 新批次编号 `run` |
 | 工作台 | `GET /runs` | 查询近期批次 | 最近 50 个批次以内的列表 |
 | 工作台 | `GET /runs/{run}` | 批次编号 | 任务 `tasks`、依赖 `edges`、策略名称 `strategies` 和报告 `results`，报告键从 `s1/report` 起按提交顺序编号 |
@@ -149,23 +170,62 @@ Worker 之间通过共享存储交接结果。例如，Worker 1 清洗完一个�
 1. Master 获取不可变清单，统一股票分区及交易日分段。每个策略使用独立的局部引用。planner 按依赖顺序替换为全局 ID，在单个批次内比较数据版本、算子、版本、分片范围、具名上游 ID 与显式参数。相同记录追加 uses，后续阶段直接引用已存在的 ID。不同窗口会分开对应因子及其下游标准化。持股数或成本只影响私有步骤。
 2. 每个全局阶段只展开一次。相同范围只连接对应分片，跨范围连接全部相关前置任务。TaskGraph 用标准库拓扑排序校验并给出调度顺序。页面按全局阶段 ID 折叠物理任务并合并重复边，uses 是使用策略的零基序号，selection_no 只标记首次定义者。
 3. Launcher 上报容量，Worker 空闲时主动领取。Master 检查前置任务和执行权限，Worker 直接读取行情、上游及策略。每次尝试写独立 Parquet 文件，仅在数据库确认当前执行凭证和有效期后发布引用。中断时已完成分片保留，未提交的分片重新计算。未发布的文件不会被下游引用，当前没有自动回收。
-4. 本机 18 个股票分区、8 个日期分段的默认例子中，清洗、次日收益、市场统计和五对因子与标准化共 14 个共享阶段。四个策略分别执行选股、持仓匹配、回测和报告，共 30 阶段。任务计数按分片展开，独立执行 592 个，合并后 257 个。
+4. 本机 18 个股票分区、8 个日期分段的四个基础策略（不含轮换）中，清洗、次日收益、市场统计和五对因子与标准化共 14 个共享阶段。四个策略分别执行选股、持仓匹配、回测和报告，共 30 阶段。任务计数按分片展开，独立执行 592 个，合并后 257 个。
 
 ## 持久化边界
 
-[基础表](quant/data/schema.sql) 和 [研究表](quant/data/research.sql) 共定义八张 MySQL 表。原始日线和中间表位于共享目录，行情按股票连续存放，因子面板以 `instrument_id`、`trade_date`、`value` 表达。
+[基础表](quant/data/schema.sql) 和 [研究表](quant/data/research.sql) 共定义九张 MySQL 表。原始日线和中间表位于共享目录，行情按股票连续存放，因子面板以 `instrument_id`、`trade_date`、`value` 表达。
 
 | 存储位置 | 内容与用途 |
 |---|---|
 | `datasets.source` | 数据集登记时的清单引用，格式为 `parquet:<哈希>` |
 | `catalog/<哈希>.json` | 共享清单。按原顺序保存 `assets.stock` 分区列表，`calendar` 保存全部行情日期去重排序后的交易日历 |
-| `runs`、`research_submissions.definition` | 批次及计划。新计划包含 `dataset_version`、`selections`（源码、标题、参数）、`stages`（阶段和依赖）、`dates`（本次日期分段） |
+| `runs` | 批次、实际行情版本 `dataset_version` 和本批日期分段 `date_ranges` |
+| `research_selections` | 每份策略配置的源码、标题和参数，批次内从 0 编号 |
+| `research_stages` | 每个阶段的函数、输入引用和拆分方式。`owner` 为首次定义它的配置编号，`uses_json` 列出所有使用者 |
 | `tasks`、`research_task_specs`、`edges` | 任务状态、执行凭证、结果或文件引用、定义者、分片编号和依赖关系 |
 | `research_hosts`、`task_rejections` | 机器容量和内存不足的退回记录 |
 
 导入时，`storage.publish_manifest()` 从股票分区提取交易日并写入清单。Master 提交批次时通过 `storage.stock_layout()` 取得清单版本、按列表顺序生成的 `stock-1` 等分区映射及日历。`planner.build()` 用这些信息展开任务，只把日期分段和版本引用随策略计划保存。Worker 只有在阶段输入包含原始行情 `bars` 时才读取该版本的清单，使用同一顺序定位分区，用日历生成 `_previous_session`。
 
-旧清单缺少 `calendar` 时，Master 生成新的带日历清单，原文件保持不变。此时新批次的 `dataset_version` 与 `datasets.source` 可能不同，Worker 以批次引用为准。历史批次若已内嵌 `calendar` 和 `partitions`，继续按原计划执行，无需修改历史记录。
+旧清单缺少 `calendar` 时，Master 生成新的带日历清单，原文件保持不变。此时新批次的 `dataset_version` 与 `datasets.source` 可能不同，Worker 以批次引用为准。Worker 只读取当前阶段、直接上游的分片方式及结果，执行私有方法时才读取该配置的源码和参数。
+
+## 五个示例策略
+
+五份源码都接收平台提供的行情。前四份复用 [Portfolio](factors/portfolio.py)，第五份 [Rotation](examples/subtasks/qlib_topk.py#L25) 自定义评分和调仓。表中的每个因子均已按当日有效股票做标准化，数字表示交易日窗口。任务数按 18 个股票分区、8 个日期段单独建图。
+
+| 策略与源码 | 默认得分 | 高分股票的特征 | 任务 |
+|---|---|---|---:|
+| [动量](examples/subtasks/momentum.py) | 0.6 × 动量60 − 0.2 × 波动60 + 0.2 × 流动性20 | 近期涨幅较高，兼顾稳定性和交易活跃度 | 132 |
+| [低风险](examples/subtasks/low_risk.py) | −0.6 × 波动60 − 0.4 × 贝塔252 | 波动小、市场敏感度较低；先汇总各分区日收益得到等权市场 | 125 |
+| [反转](examples/subtasks/reversal.py) | 0.5 × 反转5 + 0.3 × 流动性20 − 0.2 × 波动60 | 短期相对跌幅较大，同时偏好低波动和高流动性 | 132 |
+| [多因子](examples/subtasks/multi_factor.py) | 0.3 × 动量60 − 0.2 × 波动60 − 0.2 × 贝塔252 + 0.2 × 流动性20 + 0.1 × 反转5 | 中期强、短期回调，同时控制波动和市场敏感度 | 203 |
+| [Topk-Dropout 轮换](examples/subtasks/qlib_topk.py) | 0.2 × 动量20 + 0.4 × 动量120 − 0.3 × 波动60 + 0.1 × 流动性20 | 同时考虑长短期趋势，按昨日持仓限制每日主动替换数量 | 152 |
+
+**因子如何计算**　[公共算子](factors/__init__.py) 先剔除冲突键和无效价格，用巴西行情的 close / factor 或 A 股已调整的 close 计算价格，计算相邻交易日收益，单日收益超出 −50% 至 +100% 时置空。动量为窗口内复合收益，反转为其相反数，波动为日收益样本标准差，流动性为窗口内 amount 均值的自然对数。贝塔为个股与等权市场日收益的滚动协方差除以市场方差。每个因子按日减均值再除以标准差，保留有限值，按股票和日期内连接后加权。
+
+**选股和结算**　前四份每天取分数最高的至多 30 只，同分按股票编号排序。轮换策略参考 [Qlib Topk-Dropout](https://qlib.readthedocs.io/en/latest/component/strategy.html)，从有评分的旧仓中优先保留仍在前 30 的股票，默认最多主动换出 2 只排名靠后的股票，再按分数补位。缺少评分的持仓退出候选池，另行补位。评分可按日期并行，轮换需按日顺序处理。此处复用调仓思想，未运行 Qlib 的模型训练和撮合引擎。
+
+五份都在选股后匹配下一期收益，等权持有，按调仓前漂移权重计算单边换手，每单位换手扣 10 个基点，首次建仓计成本。报告包含累计收益、最大回撤、年化夏普、平均换手和末日持仓。缺失次日收益按零处理，未完整模拟公司行为、停牌、退市和成交约束。示例用于验证计算流程。
+
+## 行情来源与 A 股接入
+
+当前内置的 [brazil.py](quant/data/brazil.py) 校验指定版本的 [BovDB](https://doi.org/10.7910/DVN/TMB4IG) SQLite 归档，读取 price 与 ticker 表的股票日线，生成共享 Parquet 和版本清单。选择它是因本机已有固定样本和可复现的导入流程，便于控制性能对比中的数据变量。策略接口与调度器不限定国家。
+
+[Qlib 采集目录](https://github.com/microsoft/qlib/tree/main/scripts/data_collector) 提供 [Yahoo 中国日线采集](https://github.com/microsoft/qlib/tree/main/scripts/data_collector/yahoo) 和 [沪深 300 等历史成分股工具](https://github.com/microsoft/qlib/tree/main/scripts/data_collector/cn_index)。后者提供股票池变动信息，价格还需另取。查阅时 [Qlib 首页](https://github.com/microsoft/qlib#data-preparation) 提示官方预制数据集暂时停用，另列社区来源。Yahoo 采集说明也提示中国境内访问限制。
+
+[A 股转换脚本](scripts/prepare_qlib.py) 采用 cn_index 所用的中证指数公司名单和 [Qlib 社区日线](https://github.com/chenditc/investment_data/releases/tag/2026-12-16)，按交易日历偏移对齐全部十项日线。保留原始 factor 和 adjclose，close 沿用 Qlib 调整价。剔除无效收盘价，股票完整历史保留在同一分区。共享目录保存清单和明细，MySQL datasets 保存版本、清单引用、最新交易日、分区数和标的数。
+
+[行情接口](quant/data/market.py) 统一了股票标识、代码、日期、开高低收、成交量、成交额、调整因子及歧义标志。DuckDB 展示日期为 DATE，策略沿用 ISO 日期字符串。字段类型随行情清单保存，工作台只展示字段名、类型和说明。
+
+| 来源 | volume（成交量） | amount（成交额） | 额外保留的字段 |
+|---|---|---|---|
+| 巴西 BovDB | amount_stock | 原 volume（本币） | id_ticker、average、buy_offer、sell_offer、business |
+| A 股 Qlib | 原 volume × 100，沿用调整口径 | 原 amount × 1000（元） | adjclose、change、vwap、qlib_volume、qlib_amount |
+
+A 股的 qlib_volume、qlib_amount 保留换算前的数值。不同市场的调整因子按各自数据源解释，不能直接混用。原始行情与 clean 输出均使用 volume 表示成交量、amount 表示成交额。A 股保留原始 factor，收益率使用已调整的 close。策略可选填 market_fields，按需读取列并在预览时检查字段。
+
+沪深 300、中证 500 使用 2026-12-17 固定成分股快照。它们是股票池，未还原逐日成分，历史回测存在前视与幸存者偏差。评估交易表现还需处理停牌、涨跌停、T+1 和费用规则。[复现步骤](README.md#A-股固定成分股行情)
 
 ## 接入约定
 
@@ -178,65 +238,68 @@ Worker 之间通过共享存储交接结果。例如，Worker 1 清洗完一个�
 | 自己写公式、安排计算步骤、决定每一步如何拆分 | **标准策略模板.py（推荐）** | 在同一个文件里修改参数、计算函数和 `workflow` |
 | 沿用现成的选股和回测流程 | **因子选股示例.py** | 在末尾调整权重，上传后在网页调整窗口和持股数 |
 
-因子选股示例对应 [momentum.py](examples/momentum.py)。它调用平台已有的 [Portfolio](factors/portfolio.py)，里面已经写好了 `prepare` 和 `workflow`，无需再上传 `portfolio.py`。
+因子选股示例对应 [momentum.py](examples/subtasks/momentum.py)。它调用平台已有的 [Portfolio](factors/portfolio.py)，里面已经写好了 `prepare` 和 `workflow`，无需再上传 `portfolio.py`。
 
 ### 标准策略模板怎么写？
 
-第一次可以直接上传下面的代码。它统计所有股票中有多少条有效的动量记录。同一只股票在两个交易日都有有效动量，就算两条。
+下面是工作台标准模板。每份策略需导出 STRATEGY 对象，提供 prepare 和 workflow。count 和 summary 是这个示例自行定义的方法。
 
-| 代码位置 | 收到什么 | 要返回什么 |
+| 方法 | 输入 | 输出 |
 |---|---|---|
-| `prepare(self, params)` | 网页传入的参数，例如 `{"window": 60}` | 检查后的参数字典。无参数时可返回 `{}` |
-| `workflow(self, data, params)` | 行情的引用和检查后的参数 | 最后一步的结果引用。平台据此安排先后顺序 |
-| `count(self, data, params)` | 一组股票的动量表和参数 | 本组有效记录数，例如 `120` |
-| `summary(self, data, params)` | 所有组返回的数字，例如 `[120, 80]`，以及参数 | 报告内容，例如 `{"有效动量记录数": 200}` |
-
-平台要求文件顶层有一个名为 `STRATEGY` 的对象，它必须提供 `prepare` 和 `workflow`。类名可以自己取，无需继承指定的类。`count` 和 `summary` 是本例自定义的函数，改名时要同步修改 `workflow` 中的调用。
+| prepare | 一组参数字典 | 补全并校验后的参数字典 |
+| workflow | 原始行情引用、参数 | 最终结果引用 |
+| count | 同一日期段的动量表和波动率表、参数 | 两项因子同时有效的股票日期记录数 |
+| summary | 各段计数列表、参数 | 总记录数报告 |
 
 ```python
-from factors import clean, momentum
+from quant.api import clean, momentum, volatility, KEYS, combine
 
-# 1. 修改策略名称和默认窗口。上传后可在页面上调整窗口。
+# 可选。使用 JSON 格式，最后一个右大括号顶格。
 PARAMETER_SCHEMA = {
-    "title": "动量覆盖统计",
+    "title": "动量与波动率覆盖统计",
     "fields": {
         "window": {"label": "窗口（日）", "type": "integer", "default": 60, "min": 2, "max": 504}
     }
 }
 
+
 class MyStrategy:
     title = PARAMETER_SCHEMA["title"]
 
-    # 2. 检查网页传入的参数，返回后续步骤使用的字典。
+    # 必需。输入一组运行参数，返回补齐默认值的字典。无参数策略可返回 {}。
     def prepare(self, params):
+        if params.keys() - {"window"}:
+            raise ValueError("本模板仅支持 window 参数")
         window = params.get("window", PARAMETER_SCHEMA["fields"]["window"]["default"])
         if type(window) is not int or not 2 <= window <= 504:
             raise ValueError("窗口须为 2 到 504 的整数")
         return {"window": window}
 
-    # 3. 用 apply 安排步骤。这里的 data 代表行情，真正计算时才会读入数据。
+    # 必需。data 代表原始行情。m 和 v 都从 prices 开始，互相无需等待。
     def workflow(self, data, params):
         prices = data.apply(clean, by="partition")
-        signal = prices.apply(momentum, by="partition", window=params["window"])
-        # 每组股票单独调用一次 count，再把各组的数字交给 summary。
-        counts = signal.apply(self.count, by="partition")
+        n = params["window"]
+        m = prices.apply(momentum, by="partition", window=n)
+        v = prices.apply(volatility, by="partition", window=n)
+        both = combine(mom=m, vol=v)
+        counts = both.apply(self.count, by="date")
         return counts.apply(self.summary, by="all")
 
-    # 4. 在这里写自己的公式。data 是这一组股票的动量表，height 是行数。
-    def count(self, data, params):
-        return data.height
+    # 自定义方法。mom 和 vol 对应 combine 中的名字，都是该日期段的真实表格。
+    def count(self, mom, vol, params):
+        return mom.join(vol, on=KEYS, how="inner").height
 
-    # 5. 这里的 data 是各组数字组成的列表。例如 [120, 80] 会得到 200。
+    # 输入各日期段的整数列表。输出可直接展示的 JSON 报告。
     def summary(self, data, params):
-        return {"有效动量记录数": sum(data)}
+        return {"有效记录数": sum(data)}
 
-# 保留策略入口
+
 STRATEGY = MyStrategy()
 ```
 
 ### 一步计算怎么拆？
 
-读 `counts = signal.apply(self.count, by="partition")` 时，从左到右看等号右边的三部分。`signal` 表示用上一步的动量结果，`self.count` 表示要调用的函数，`by` 决定每次交给它多少数据。
+动量与波动率都使用 prices，可以并行。combine 给两路结果命名，count 必须等两路都完成后才能匹配。by 决定每次交给它多少数据。
 
 | 这一步需要哪些数据 | 写法 | 例子 |
 |---|---|---|
@@ -249,13 +312,13 @@ STRATEGY = MyStrategy()
 ### 上传前怎么检查？
 
 1. 将策略保存为 UTF-8 编码的单个 `.py` 文件，大小不超过 256 KiB。依赖库需预装。预览和提交都会在服务器执行源码，只使用可信代码。
-2. 在工作台选择行情，上传文件并检查参数。点击「检查并预览依赖图」，确认清洗、动量、计数和汇总的先后顺序。预览只建图，不执行回测。
+2. 在工作台选择行情，上传文件并检查参数。点击「检查并预览依赖图」，确认清洗、动量与波动率、计数和汇总的先后顺序。预览只建图，不执行回测。
 3. 点击「开始计算」，到「进度与报告」查看结果。若提示缺少策略入口，检查文件末尾的 `STRATEGY = MyStrategy()` 是否顶格书写，类名是否一致。
 
 ### 扩展策略时的接口细节
 
 - **网页参数。** `PARAMETER_SCHEMA` 可选，省略时在网页填写 JSON。声明时使用双引号、无尾逗号的 JSON 字典，多行结束大括号顶格。`fields` 每项提供 `label`、`type`、`default`，可提供 `min`、`max`、`help`。支持 `integer`、`integers`、`number`、`text`。在 `prepare` 中重新校验，返回可用 JSON 表示的字典。
 - **建图和执行。** Master 调用 `workflow` 时只记录依赖，不能按尚未算出的值判断条件。没有被最终结果用到的步骤会被裁剪。Worker 会重新创建策略对象，自定义函数应从输入和 `params` 取值，避免依赖建图时临时写入的属性。
-- **多个输入。** 单个输入通过 `data` 传入。多个输入用 `from quant.common.workflow import combine`，再写 `combine(a=x, b=y).apply(self.compare, by="all")`。对应函数签名是 `compare(self, a, b, params)`。也可以在 `workflow` 末尾直接返回 `combine(a=x, b=y)`，保留两份结果。
-- **数据格式。** 原始行情表包含 `instrument_id`、`ticker`、`trade_date`、`close`、`factor`、`volume`、`ambiguous` 和 `_previous_session`。跨组汇总时，Polars DataFrame 会拼成一张表，普通 JSON 值会组成列表，全局值直接传递。最终报告应能用 JSON 表示，避免使用存储保留键 `parquet`。
+- **多个输入。** 单个输入通过 `data` 传入。多个输入用 `from quant.api import combine`，再写 `combine(a=x, b=y).apply(self.compare, by="all")`。对应函数签名是 `compare(self, a, b, params)`。也可以在 `workflow` 末尾直接返回 `combine(a=x, b=y)`，保留两份结果。
+- **数据格式。** 未声明 `market_fields` 的自定义方法默认接收该市场的全部行情列。跨组汇总时，Polars DataFrame 会拼成一张表，普通 JSON 值会组成列表，全局值直接传递。最终报告应能用 JSON 表示，避免使用存储保留键 `parquet`。
 - **公共计算。** [公共函数](factors/__init__.py) 在 `OPERATORS` 中登记计算范围和版本，使用时按规定选择 `by` 并显式传入窗口等参数。改变算法须递增版本。研究员自定义的方法即使同名也不会自动共享。

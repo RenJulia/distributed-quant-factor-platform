@@ -26,9 +26,15 @@ def transaction():
     finally:
         db.close()
 
-# 执行schema里的建表操作
+
 def init():
+    """Create the current schema without modifying an older installation."""
     with transaction() as c:
+        c.execute("SHOW TABLES LIKE 'runs'")
+        if c.fetchone():
+            c.execute("SHOW COLUMNS FROM runs")
+            if not {"dataset_version", "date_ranges"} <= {row["Field"] for row in c}:
+                raise RuntimeError("旧版数据库需要先迁移，请勿直接初始化")
         for schema in ("schema.sql", "research.sql"):
             for stmt in Path(__file__).with_name(schema).read_text().split(";"):
                 if stmt.strip():
@@ -68,7 +74,6 @@ def runs():
     with transaction() as c:
         c.execute("""SELECT r.id,r.dataset,d.source,d.stocks,CAST(d.asof_date AS CHAR) asof_date,
             CAST(r.created AS CHAR) created FROM runs r JOIN datasets d ON r.dataset=d.id
-            JOIN research_submissions s ON s.run_id=r.id
             ORDER BY r.created DESC LIMIT 50""")
         return c.fetchall()
 
@@ -93,15 +98,33 @@ def datasets():
                      ORDER BY id""")
         return list(c)
 
-# runs	批次编号、数据集、起止时间	
-# research_submissions	策略源码、参数、完整计算计划
-# tasks	任务状态、执行者、结果、尝试次数	
-# research_task_specs	每个任务对应的策略和分区	
-# edges	任务之间的依赖关系
+def _insert_plan(c, run, plan):
+    c.executemany("""INSERT INTO research_selections(run_id,selection_no,title,source,params)
+                     VALUES (%s,%s,%s,%s,%s)""",
+                  [(run,i,x["title"],x["source"],encode(x["params"]))
+                   for i,x in enumerate(plan["selections"])])
+    c.executemany("""INSERT INTO research_stages
+                     (run_id,stage_id,method,label,split_by,owner,inputs,options,public_operator,version,uses_json)
+                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                  [(run,key,x["method"],x["label"],x["by"],x["owner"],encode(x["inputs"]),
+                    encode(x["options"]) if "public" in x else None,
+                    x.get("public"),x.get("version"),encode(x["uses"]))
+                   for key,x in plan["stages"].items()])
+
+
+def _stage(row):
+    stage = dict(method=row["method"], label=row["label"], by=row["split_by"], owner=row["owner"],
+                 inputs=json.loads(row["inputs"]), uses=json.loads(row["uses_json"]))
+    if row["public_operator"] is not None:
+        stage.update(public=row["public_operator"], version=row["version"], options=json.loads(row["options"]))
+    return stage
+
+
 def create_research_run(run, dataset, definitions, nodes, order, edges):
     with transaction() as c:
-        c.execute("INSERT INTO runs(id,dataset) VALUES (%s,%s)", (run,dataset))
-        c.execute("INSERT INTO research_submissions VALUES (%s,%s)", (run,encode(definitions)))
+        c.execute("INSERT INTO runs(id,dataset,dataset_version,date_ranges) VALUES (%s,%s,%s,%s)",
+                  (run,dataset,definitions["dataset_version"],encode(definitions["dates"])))
+        _insert_plan(c, run, definitions)
         c.executemany("INSERT INTO tasks(run_id,name,kind,priority_no) VALUES (%s,%s,%s,%s)",
                       [(run,name,nodes[name].kind,priority) for priority,name in enumerate(order)])
         c.executemany("""INSERT INTO research_task_specs (run_id,name,selection_no,instrument_id,total_units)
@@ -133,7 +156,7 @@ def _recover(c, run):
 
 
 def _active_runs(c):
-    c.execute("""SELECT r.id FROM runs r JOIN research_submissions rr ON rr.run_id=r.id
+    c.execute("""SELECT r.id FROM runs r
                  WHERE r.finished IS NULL ORDER BY r.created,r.id""")
     return [row["id"] for row in c]
 
@@ -182,13 +205,32 @@ def claim_task(run, host, worker, memory, lease_seconds, token):
 
 def load_inputs(run, name):
     with transaction() as c:
-        c.execute("SELECT definition FROM research_submissions WHERE run_id=%s", (run,))
-        plan = json.loads(c.fetchone()["definition"])
-        c.execute("""SELECT p.kind,p.priority_no,p.result FROM edges e JOIN tasks p ON p.run_id=e.run_id AND p.name=e.parent
+        # Only private methods need strategy source and parameters.
+        c.execute("""SELECT r.dataset_version,r.date_ranges,s.*,q.source,q.params
+                     FROM tasks t JOIN runs r ON r.id=t.run_id
+                     JOIN research_stages s ON s.run_id=t.run_id AND s.stage_id=t.kind
+                     LEFT JOIN research_selections q ON q.run_id=s.run_id AND q.selection_no=s.owner
+                       AND s.public_operator IS NULL AND s.method IS NOT NULL
+                     WHERE t.run_id=%s AND t.name=%s""", (run,name))
+        row = c.fetchone()
+        if not row:
+            raise KeyError((run, name))
+        stages = {row["stage_id"]: _stage(row)}
+        selections = {}
+        if row["source"] is not None:
+            selections[row["owner"]] = dict(source=row["source"], params=json.loads(row["params"]))
+        plan = dict(dataset_version=row["dataset_version"], dates=json.loads(row["date_ranges"]),
+                    stages=stages, selections=selections)
+        c.execute("""SELECT p.kind,p.priority_no,p.result,s.split_by FROM edges e
+                     JOIN tasks p ON p.run_id=e.run_id AND p.name=e.parent
+                     JOIN research_stages s ON s.run_id=p.run_id AND s.stage_id=p.kind
                      WHERE e.run_id=%s AND e.child=%s""", (run,name))
+        parents = c.fetchall()
+        for parent in parents:
+            stages[parent["kind"]] = {"by": parent["split_by"]}
         # Avoid MySQL filesort on wide JSON results. The cursor is already buffered.
         upstream = [(parent["kind"], json.loads(parent["result"]))
-                    for parent in sorted(c, key=lambda row: row["priority_no"])]
+                    for parent in sorted(parents, key=lambda row: row["priority_no"])]
     return plan, upstream
 
 
@@ -223,10 +265,12 @@ def reject_task(lease: TaskLease, host, budget_mb, reason):
 
 def research_snapshot(run):
     with transaction() as c:
-        c.execute("SELECT definition FROM research_submissions WHERE run_id=%s", (run,))
-        meta = c.fetchone()
-        if not meta:
+        c.execute("SELECT title FROM research_selections WHERE run_id=%s ORDER BY selection_no", (run,))
+        titles = [row["title"] for row in c]
+        if not titles:
             return None
+        c.execute("SELECT stage_id,label,uses_json FROM research_stages WHERE run_id=%s", (run,))
+        stages = {row["stage_id"]: (row["label"], json.loads(row["uses_json"])) for row in c}
         c.execute("""SELECT t.name,t.kind,t.state,t.worker,t.attempts,t.error_text,n.instrument_id,n.total_units,
                      n.selection_no,0 AS completed_units
                      FROM tasks t JOIN research_task_specs n USING(run_id,name) WHERE t.run_id=%s ORDER BY t.priority_no""",
@@ -244,11 +288,8 @@ def research_snapshot(run):
         no_capacity = {row["name"] for row in c}
         c.execute("SELECT 1 FROM research_hosts WHERE seen>NOW(6)-INTERVAL 10 SECOND LIMIT 1")
         hosts_online = bool(c.fetchone())
-    plan = json.loads(meta["definition"])
-    titles = [item["title"] for item in plan["selections"]]
     for node in nodes:
-        stage = plan["stages"][node["kind"]]
-        node.update(stage_label=stage["label"], uses=stage["uses"])
+        node["stage_label"], node["uses"] = stages[node["kind"]]
     return {
         "tasks": nodes, "edges": edges, "results": results, "strategies": titles,
         "no_capacity": no_capacity, "hosts_online": hosts_online,

@@ -1,7 +1,8 @@
 """Expand strategy stages into task specifications and incoming edges."""
 import json
 
-from ..data.storage import date_ranges
+from ..data.market import required_fields
+from ..data.storage import catalog, date_ranges
 from .graph import TaskGraph
 from ..common.strategy_loader import strategy
 from ..common.tasks import TaskSpec
@@ -14,12 +15,20 @@ def build(selections, blocks, days, dataset_version):
     ranges = date_ranges(days)
     plan = dict(selections=[], stages={}, dates=ranges, dataset_version=dataset_version)
     stages, shared = plan["stages"], {}
+    available = None
     for ix, selection in enumerate(selections):
         source, params = selection["source"], selection.get("params", {})
         if not isinstance(params, dict):
             raise ValueError("策略参数须为 JSON 对象")
         # 获取策略员上传的策略对象
         impl = strategy(source)
+        fields = required_fields(impl)
+        if fields:
+            if available is None:
+                available = set(catalog(dataset_version).get("fields", {}))
+            missing = set(fields) - available
+            if missing:
+                raise ValueError("当前行情缺少字段：" + "、".join(sorted(missing)))
         # 调用策略对象内置的 prepare 函数，获取策略参数
         prepared = impl.prepare(params)
         if not isinstance(prepared, dict):

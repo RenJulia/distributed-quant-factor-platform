@@ -1,13 +1,14 @@
-# 巴西股票因子计算工作台
+# 股票因子计算工作台
 
-研究员选一个行情版本、添加 1 至 8 份 Python 策略配置，点击「开始计算」。同批策略共用一张 DAG，双边框标记共享阶段。点击报告节点高亮全部上游，点击阶段查看分片、状态和 Worker。图上减少的任务数按各策略单独建图之和计算，耗时还受机器与存储影响。
+研究员选一个行情版本、添加 1 至 8 份 Python 策略配置，点击「开始计算」。同批策略共用一张 DAG，双边框标记共享阶段。点击报告节点高亮全部上游，点击阶段查看进度，使用命令行 show 查看 Worker 详情。图上减少的任务数按各策略单独建图之和计算，耗时还受机器与存储影响。
 
-[从上传到报告的流程图与策略接口](docs/strategy-walkthrough.md) · [逐函数输入输出](docs/functions.md) · [Topk-Dropout 试跑与复现](docs/strategy-walkthrough.md#demo)
+[四个场景与历史批次演示](docs/demo.html) · [从上传到报告的流程图与策略接口](docs/strategy-walkthrough.md) · [逐函数输入输出](docs/functions.md) · [Topk-Dropout 试跑与复现](docs/strategy-walkthrough.md#demo)
 
 ## 代码目录
 
 | 目录 | 用途 |
 |---|---|
+| [quant/api.py](quant/api.py) | 研究员统一导入公共函数、列名、combine 和回测模板 |
 | [quant/master/](quant/master/) | Master 创建批次、合并策略、构建 DAG 和调度任务 |
 | [quant/client/](quant/client/) | Launcher 管理本机进程，Worker 领取和执行任务 |
 | [quant/common/](quant/common/) | HTTP 通信、任务对象、策略加载与计算流程 |
@@ -15,7 +16,7 @@
 | [quant/web/](quant/web/) | 工作台页面、脚本和 Cytoscape.js |
 | [factors/](factors/) 与 [examples/](examples/) | 公共算子、组合计算模板和示例策略 |
 
-[命令入口](quant/__main__.py) 与配置仍在 `quant/` 下。策略需要合并多个输入时使用 `from quant.common.workflow import combine`。项目根目录的 `data/` 存放本地行情和计算结果，与存放读写代码的 `quant/data/` 分开。
+[命令入口](quant/__main__.py) 与配置仍在 `quant/` 下。策略需要合并多个输入时使用 `from quant.api import combine`。项目根目录的 `data/` 存放本地行情和计算结果，与存放读写代码的 `quant/data/` 分开。
 
 ## 本机启动
 
@@ -39,24 +40,70 @@ POLARS_MAX_THREADS=1 QUANT_WORKER_CAPACITY=3 python -m quant serve
 
 已导入的版本跳过前两步。数据库使用 Compose 项目 quant-stocks，默认本机端口 33317，和旧库分离。已有共享目录可用 `python -m quant brazil 新编号 --manifest parquet:清单哈希` 注册，不覆盖已有编号。
 
-打开 [工作台](http://127.0.0.1:8767/)，输入本机 .env 中的 QUANT_TOKEN，连接 Master，选 brazil-v1，点击「载入四个股票策略」并提交。也可以多选 examples 目录里的文件。所有进程须安装同版代码，使用同一 MySQL、令牌与共享读写目录（默认 data/shared，可设置 QUANT_DATA_ROOT）。异机部署时配置对应数据库地址、网络访问和文件挂载，运行 `python -m quant launcher --master http://主机:8767 --host 机器名`。仅向可信内网及可信研究员开放，上传源码会在 Master 和 Worker 执行。
+打开 [工作台](http://127.0.0.1:8767/)，输入本机 .env 中的 QUANT_TOKEN，连接 Master，选择已登记的行情，点击「载入示例策略」并提交。也可以多选 examples 目录里的文件。所有进程须安装同版代码，使用同一 MySQL、令牌与共享读写目录（默认 data/shared，可设置 QUANT_DATA_ROOT）。异机部署时配置对应数据库地址、网络访问和文件挂载，运行 `python -m quant launcher --master http://主机:8767 --host 机器名`。仅向可信内网及可信研究员开放，上传源码会在 Master 和 Worker 执行。
+
+## A 股固定成分股行情
+
+工作台可选「沪深300-固定池20261217」或「中证500-固定池20261217」。日期是成分股名单快照日，日线截至 2026-12-16。历史区间沿用固定名单，可能产生前视偏差和幸存者偏差。适用于策略计算与性能演示，不能据此评价历史指数表现。
+
+在新环境复现这两份数据时，使用原始快照。下列文件放在本地 `data/qlib/`，大文件不随 Git 提交。
+
+- [Qlib cn_index](https://github.com/microsoft/qlib/blob/main/scripts/data_collector/cn_index/collector.py) 所用中证指数公司 [000300.xls](https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/000300cons.xls) 和 [000905.xls](https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/000905cons.xls)。这两个地址会更新，重下时核对日期并使用新的数据集编号。
+- [社区日线归档 qlib_bin.tar.gz](https://github.com/chenditc/investment_data/releases/tag/2026-12-16) 及同版 [GitHub 发行信息](https://api.github.com/repos/chenditc/investment_data/releases/tags/2026-12-16)，将发行信息保存为 release.json 用于 SHA256 校验。
+
+```sh
+python -m pip install --target data/qlib/deps xlrd==2.0.2
+PYTHONPATH=data/qlib/deps python -m scripts.prepare_qlib
+```
+
+脚本仅生成共享文件与清单。输出每行依次为指数代码、名单日期、标的数、行数和清单引用。对每个新版本执行 `python -m quant brazil 新编号 --manifest parquet:清单哈希`。此入口带 --manifest 时直接验证并登记已有清单，跳过巴西归档导入。已登记版本可直接选择。
+
+## 行情数据字典
+
+连接工作台，选择行情后点「查看行情数据字典」。在策略类声明 `market_fields = ["open", "close", "volume", "amount"]`，再在 `workflow` 里用 `data.apply(self.compute, by="partition")` 读取。平台自动带上股票标识和日期，预览时会检查声明的字段。字典内有一份可运行的示例。
+
+三份行情中 `volume` 表示成交量，`amount` 表示成交额。`clean` 同时保留这两列，流动性及成交额放大策略使用 `amount`。省略 `market_fields` 时自定义方法可读取全部行情字段。已有自定义策略如果曾用 `volume` 计算成交额，请改用 `amount`，并同步更新 Master 和 Worker。
+
+本机 DBeaver 的「A股行情 (DuckDB)」连接使用 `data/行情浏览.duckdb` 中的「沪深300」「中证500」「巴西股票」视图。视图引用本机这次导入的分区文件，换机器、移动目录或重新导入时要同步更新视图。历史批次始终使用自己的行情清单。
 
 ## 共享数据清单
 
-每个股票数据版本在 `data/shared/catalog/` 下有一份按内容哈希命名的 JSON 清单，保存股票分区列表和从行情提取的交易日历。多个批次共用同一份清单。MySQL 的 `research_submissions.definition` 只保存清单引用 `dataset_version`、本批日期分段 `dates`、策略配置和计算阶段。
+每个股票数据版本在 `data/shared/catalog/` 下有一份按内容哈希命名的 JSON 清单，保存股票分区列表和从行情提取的交易日历。多个批次共用同一份清单。MySQL 的 `runs.dataset_version` 和 `runs.date_ranges` 保存本批清单引用和日期分段。`research_selections` 保存策略配置，`research_stages` 保存计算阶段。
 
 升级时请让 Master 和 Worker 同步使用新版代码，并确保 Master 能写入共享清单目录。已有的 `brazil-v1` 无需重新导入。首次提交时，若原清单缺少交易日历，Master 会生成带日历的新清单并把它的版本号写入新批次，保留原清单、数据集登记和历史批次。备份或迁移时请连同共享目录一起保留。
 
-## 四个示例
+## 场景一：三份互不依赖的策略
+
+在工作台选择沪深 300，点「选择文件或拖到这里」，同时选择 [examples/independent](examples/independent/) 下的三个 .py 文件，点「检查并预览依赖图」。选择「带子任务」后点「载入示例策略」，可加载 [subtasks](examples/subtasks/) 下的五份示例，适合观察公共计算复用。
+
+| 策略 | 每日选股依据 |
+|---|---|
+| [成交额放大](examples/independent/activity.py) | 当日成交额除以前 20 日平均成交额，优先比值高的股票 |
+| [低下行风险](examples/independent/downside.py) | 最近 60 日将正收益置零，优先选收益均方根小的股票 |
+| [上涨频率](examples/independent/up_days.py) | 按最近 40 日中正收益交易日占比从高到低排列 |
+
+三份策略只共用行情版本和[模板代码](factors/independent.py)，各自读取分区并清洗，各自选股、等权回测和出报告。默认每日取前 30 名，换手成本 10 个基点。每个文件单独上传也能运行。复制模板到其他机器时需要同步 factors 下的代码。
+
+```text
+成交额放大备数 × 10 → 成交额放大选股回测 → 报告 A
+低下行风险备数 × 10 → 低下行风险选股回测 → 报告 B
+上涨频率备数   × 10 → 上涨频率选股回测   → 报告 C
+```
+
+以本机沪深 300 的 10 个分区为例，每个策略在自己的分区备齐后，由一个 Worker 执行完整的选股回测。预览图应有三条互不相连的分支，零共享阶段。各分区准备和报告也由平台动态调度，不保证整条分支由同一进程执行。详见[场景一实测](PROGRESS.md#独立策略实测)。
+
+## 四个基础示例
+
+第五个示例 [Topk-Dropout 轮换](examples/subtasks/qlib_topk.py) 结合昨日持仓控制每日主动替换数量。详见[五个策略的计算逻辑](ARCHITECTURE.md#五个示例策略)。
 
 权重作用于当日每个因子各自有效股票的截面标准分。每个策略只对所需因子均有效的股票排序。参数可独立改动。
 
 |策略|默认评分|
 |---|---|
-|[动量](examples/momentum.py)|0.6 动量60 − 0.2 波动60 + 0.2 流动性20|
-|[低风险](examples/low_risk.py)|−0.6 波动60 − 0.4 贝塔252|
-|[反转](examples/reversal.py)|0.5 反转5 + 0.3 流动性20 − 0.2 波动60|
-|[多因子](examples/multi_factor.py)|0.3 动量60 − 0.2 波动60 − 0.2 贝塔252 + 0.2 流动性20 + 0.1 反转5|
+|[动量](examples/subtasks/momentum.py)|0.6 动量60 − 0.2 波动60 + 0.2 流动性20|
+|[低风险](examples/subtasks/low_risk.py)|−0.6 波动60 − 0.4 贝塔252|
+|[反转](examples/subtasks/reversal.py)|0.5 反转5 + 0.3 流动性20 − 0.2 波动60|
+|[多因子](examples/subtasks/multi_factor.py)|0.3 动量60 − 0.2 波动60 − 0.2 贝塔252 + 0.2 流动性20 + 0.1 反转5|
 
 动量为窗口复合收益，反转取负，波动用日收益样本标准差，流动性取日均成交额的自然对数，贝塔为与等权市场的滚动协方差除以市场方差。每日等权选前 30 只，同分按标的 ID 排序。选股后匹配次日收益，按调仓前漂移权重计算单边换手，默认每单位换手扣 10 个基点，首次建仓计入成本。按 252 日年化夏普，无风险利率设为零。最后一天仅列持仓。
 

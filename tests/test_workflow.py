@@ -5,7 +5,7 @@ from unittest.mock import patch
 from quant.master import planner, research
 from quant.common.strategy_loader import strategy
 
-ROOT = Path(__file__).resolve().parents[1] / "examples"
+ROOT = Path(__file__).resolve().parents[1] / "examples" / "subtasks"
 
 
 def selection(name, **params):

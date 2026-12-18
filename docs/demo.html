@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>分布式策略计算 · 四个实测场景</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:3vh 4vw;color:#16304a;background:#f3f7f8;font:clamp(15px,1.35vw,24px)/1.55 system-ui,sans-serif;max-width:1850px}
+header,nav,.heading{display:flex;align-items:center;justify-content:space-between;gap:.7em;flex-wrap:wrap}header{border-bottom:1px solid #cedcde;padding-bottom:.8em}strong,a,b{color:#006c60}a{text-underline-offset:4px}button{cursor:pointer;background:white;border:1px solid #cbdddf;border-radius:8px;color:inherit;padding:.45em .9em;font:inherit;font-size:.88em}button[aria-current=true]{color:white;background:#086c62;border-color:#086c62}h1{font-size:1.85em;letter-spacing:-.03em;line-height:1.25;margin:.8em 0 .55em}h2{font-size:1.25em;margin:0}p{margin:.55em 0}small,footer{font-size:.82em;color:#4b6276}table{border-spacing:0;width:100%;background:white;border-radius:14px;overflow:hidden;text-align:left}td,th{padding:.48em 1em;border-bottom:1px solid #e5edef}th{font-weight:500;color:#52697a;background:#e6eef1}tbody tr:last-child td{border:0}td:first-child{font-weight:650}td button{color:#006c60}code{font: .87em ui-monospace,monospace}footer{margin:1em 0}.split{display:grid;grid-template-columns:1.55fr 1fr;gap:2vw;align-items:center}img{display:block;border-radius:12px;width:100%;max-height:68vh;object-fit:contain;cursor:zoom-in}aside{background:white;padding:1.3em;border-radius:14px}aside p{margin:.72em 0}section:first-child aside{padding:.8em 1.2em}section:first-child aside p{margin:.4em 0}.kpi{font-size:1.45em;font-weight:700;color:#006c60}.bar{display:flex;gap:.7em;align-items:center;font-size:.9em;margin:.35em 0}.bar i{height:.6em;background:#198c80;border-radius:6px}.bar b{margin-left:auto}#strategies td{padding:.53em .8em}#strategies{font-size:.92em}dialog{max-width:96vw;border:0;border-radius:12px;padding:0}dialog img{max-height:94vh;cursor:zoom-out}dialog::backdrop{background:#102638bb}.scroll{overflow:auto}a[role=button]{display:inline-block;padding:.5em .8em;border-radius:7px;background:#006c60;color:white;text-decoration:none}aside code{display:block;overflow-wrap:anywhere;margin:.8em 0} @media(max-width:850px){.split{grid-template-columns:1fr}table{min-width:770px}nav{gap:5px}}
+</style>
+<header><strong>策略计算平台　/　实测演示</strong><nav></nav></header>
+<main>
+<section>
+<h1>从三份独立策略，到八份策略的故障隔离</h1>
+<div class="scroll"><table><thead><tr><th>演示场景</th><th>策略与行情</th><th>已保存的结果</th><th>批次前缀</th><th>查看快照</th></tr></thead><tbody id="runs"></tbody></table></div>
+<footer>四组均为本机历史批次。点击「查看快照」或用键盘 ← → 翻页。快照离线可看，点击批次前缀可进入本机工作台，连接后自动定位到这批结果。</footer>
+<aside><h2>三个数字分别回答什么问题？</h2>
+<p><b>2.23 倍</b>　同一组三份独立策略，3 个 Worker 相对单 Worker 的耗时加速比，另做三轮计时。</p>
+<p><b>49.5%</b>　8 份策略合图后减少的任务比例。实际用时还取决于任务大小和调度开销。</p>
+<p><b>5 / 8</b>　模拟两处计算故障后，5 份报告仍与正常组逐项一致。</p></aside>
+</section>
+<section hidden>
+<h1>八份策略如何选股？</h1>
+<div class="scroll"><table id="strategies"><thead><tr><th>单独演示</th><th>策略与源码</th><th>默认信号或评分公式</th><th>选股偏好</th></tr></thead><tbody>
+<tr><td>① 独立</td><td><a href="../examples/independent/activity.py">成交额放大</a></td><td>今日成交额 ÷ 此前 20 日平均成交额</td><td>近期放量</td></tr>
+<tr><td>① 独立</td><td><a href="../examples/independent/downside.py">低下行风险</a></td><td>60 日收益中正值置零，取均方根的负值</td><td>下跌幅度小</td></tr>
+<tr><td>① 独立</td><td><a href="../examples/independent/up_days.py">上涨频率</a></td><td>最近 40 日收益为正的天数占比</td><td>上涨更频繁</td></tr>
+<tr><td>② 子任务</td><td><a href="../examples/subtasks/momentum.py">动量</a></td><td>0.6 动量60 − 0.2 波动60 + 0.2 流动性20</td><td>趋势强、成交活跃</td></tr>
+<tr><td>② 子任务</td><td><a href="../examples/subtasks/low_risk.py">低风险</a></td><td>−0.6 波动60 − 0.4 贝塔252</td><td>低波动、低市场敏感度</td></tr>
+<tr><td>② 子任务</td><td><a href="../examples/subtasks/reversal.py">反转</a></td><td>0.5 反转5 + 0.3 流动性20 − 0.2 波动60</td><td>短期回调、成交活跃</td></tr>
+<tr><td>② 子任务</td><td><a href="../examples/subtasks/multi_factor.py">多因子</a></td><td>0.3 动量60 − 0.2 波动60 − 0.2 贝塔252<br>+ 0.2 流动性20 + 0.1 反转5</td><td>兼顾趋势、回调与风险</td></tr>
+<tr><td>② 子任务</td><td><a href="../examples/subtasks/qlib_topk.py">Qlib TopK 简化版</a></td><td>0.2 动量20 + 0.4 动量120 − 0.3 波动60 + 0.1 流动性20</td><td>每日主动替换最多 2 只</td></tr>
+</tbody></table></div>
+<footer>默认最多持有 30 只，等权回测。后五份策略的因子按日标准化，名称后的数字为交易日窗口。③ 将两类策略混合提交，④ 在同一组合中注入计算错误。</footer>
+</section>
+</main>
+<dialog><img alt="放大的依赖图"></dialog>
+<script>
+const runs=[
+['独立并行','沪深 300 · 三份独立回测','36 / 36 成功，3 份报告','8ce90ce9e73f4893a24dda507d20886b','三个独立分支可以同时运行','3 个 Worker · 13、12、11 个任务',
+'每份策略独立准备 10 个股票分区，再执行选股回测和报告汇总。三条路径之间没有依赖，主回测分给不同 Worker。','<div class="bar">1 个<i style="width:55%"></i><b>4.432 秒</b></div><div class="bar">2 个<i style="width:33.5%"></i><b>2.700 秒</b></div><div class="bar">3 个<i style="width:24.6%"></i><b>1.985 秒</b></div><small>另在隔离环境各跑三轮取中位数。单 Worker 为串行基线，三 Worker 加速 2.23 倍。</small>'],
+['单策略拆分','中证 500 · 一份 Qlib TopK','140 / 140 成功，1 份报告','694b199efa1e4a389c89a8f129441e38','一份策略如何拆成 140 个任务？','15 个阶段 · 651 条依赖',
+'清洗、四个因子和次日收益各分 16 个股票分区。四次标准化和一次评分各分 8 个日期段。逐日轮换依赖昨日持仓，整段执行。','<b>6 × 16 + 5 × 8 + 4 = 140</b><p>最后 4 个任务是轮换、匹配、回测、报告。三个 Worker 分到 50、45、45 个任务。</p><small>巴西数据有 18 个股票分区，同一流程是 152 个任务。此批次展示拆分，未测直接运行基线。</small>'],
+['批量合图','沪深 300 · 3 份独立 + 5 份子任务策略','277 / 277 成功，8 份报告','66121a6575434e56b112eb902ac86962','同一份公共计算可以服务多份策略','548 → 277 个任务',
+'双边框代表共用的步骤。动量、低风险和反转共用清洗、60 日波动率及其标准化、次日收益。选股和回测各自执行。','<b>减少 271 个任务，约 49.5%</b><p>48 个阶段中有 14 个共享阶段。三个 Worker 分别执行 95、92、90 个任务。</p><small>548 是逐份建图的任务数之和。277 是合图后实际执行数。</small>'],
+['故障隔离','沪深 300 · 同组策略，注入两处错误','221 成功，11 失败，45 受阻','6d9fd32c5714452c809aded5934e0710','两处故障影响三份报告，其余五份照常完成','5 / 8 份报告与对照组一致',
+'红色为直接失败。成交额放大的回测主动抛错，低风险和多因子的共享贝塔窗口设为 −1，10 个分区计算失败。','<b>11 个任务各尝试 3 次</b><p>橙色的 45 个下游任务没有执行。低下行风险、上涨频率、动量、反转和 Qlib TopK 都成功。</p><a href="failure-demo.png" target="_blank">查看报告与错误提示截图 ↗</a>']
+]
+const nav=document.querySelector('nav'),main=document.querySelector('main'),dialog=document.querySelector('dialog')
+runs.forEach(([name,market,result,id,title,kpi,desc,note],i)=>{
+ const url='http://127.0.0.1:8767/#run='+id
+ document.querySelector('#runs').insertAdjacentHTML('beforeend',`<tr><td>0${i+1}　${name}</td><td>${market}</td><td>${result}</td><td><a href="${url}" target="_blank"><code>${id.slice(0,8)} ↗</code></a></td><td><button onclick="show(${i+2})">查看快照 →</button></td></tr>`)
+ main.insertAdjacentHTML('beforeend',`<section hidden><h1>0${i+1}　${title}</h1><div class="split"><img src="scenario-${i+1}.png" alt="${name}依赖图，点击放大"><aside><small>${market}</small><div class="kpi">${kpi}</div><p>${desc}</p>${note}<code>${id}</code><a role="button" href="${url}" target="_blank">打开历史批次 ↗</a></aside></div><footer>点击图像放大 · ← → 切换场景 · 固定股票池仅用于计算演示，历史成分存在偏差。</footer></section>`)
+})
+let current=0
+function show(i){current=i;Array.from(main.children).forEach((s,j)=>{s.hidden=j!==i;nav.children[j].setAttribute('aria-current',i===j)});scrollTo(0,0)}
+;['批次总览','策略逻辑',...runs.map(r=>r[0])].forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>show(i);nav.append(b)})
+document.onkeydown=e=>{if(dialog.open)return;if(e.key==='ArrowRight') show(Math.min(current+1,5));if(e.key==='ArrowLeft') show(Math.max(0,current-1))}
+document.querySelectorAll('main img').forEach(img=>img.onclick=()=>{dialog.firstChild.src=img.src;dialog.showModal()})
+dialog.onclick=()=>dialog.close()
+show(0)
+</script>
+</html>

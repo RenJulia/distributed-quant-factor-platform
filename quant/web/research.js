@@ -1,10 +1,10 @@
 const stateLabel = {
   preview:'待提交', waiting:'等待上游', pending:'排队', ready:'排队', offline:'等待计算资源',
-  memory:'等待可用资源', running:'计算中', done:'已完成', failed:'失败', blocked:'上游失败'
+  memory:'等待可用资源', running:'计算中', done:'已完成', failed:'失败', blocked:'受阻'
 }
 const stateColor = {
   preview:'#e1f3ef', waiting:'#e5eceb', pending:'#e5eceb', ready:'#e5eceb', offline:'#e5eceb',
-  memory:'#f8dfac', running:'#badcf8', done:'#bce6d4', failed:'#f4c9c6', blocked:'#f4c9c6'
+  memory:'#f8dfac', running:'#badcf8', done:'#bce6d4', failed:'#f4c9c6', blocked:'#ffdfb9'
 }
 let view
 
@@ -78,10 +78,35 @@ function formParams(card, schema, name) {
   return params
 }
 
+function renderFields() {
+  const fields = el('field-market').selectedOptions[0]?.fields || []
+  const search = el('field-search').value.trim().toLowerCase()
+  const rows = fields.filter(f => (f.name+' '+f.description).toLowerCase().includes(search))
+  el('field-count').textContent = fields.length ? rows.length+' / '+fields.length+' 个字段' : ''
+  el('field-info').textContent = !fields.length ? (el('field-market').value ?
+    '该版本未提供完整行情字典。' : '连接平台后即可浏览各市场的行情字段。') :
+    rows.length ? '原始行情和 clean 清洗结果中，volume 表示成交量，amount 表示成交额。' : '没有匹配的字段，请更换关键词。'
+  const list = el('field-list')
+  list.replaceChildren()
+  if (rows.length) list.append(table(['字段名','类型','含义与单位'],
+    rows.map(f => [f.name, f.type, f.description])))
+  list.scrollTop = 0
+}
+
 function fillDatasets(datasets) {
+  el('field-market').replaceChildren(...datasets.map(d => {
+    const opt = new Option(d.id, d.id)
+    opt.fields = d.fields
+    return opt
+  }))
+  el('open-fields').disabled = !datasets.length
   const select = el('datasets')
   const previous = select.value
-  select.replaceChildren(...datasets.map(d => new Option(d.id+' · '+d.stocks+' 个标的',d.id)))
+  select.replaceChildren(...datasets.map(d => {
+    const option = new Option(d.id+' · '+d.stocks+' 个标的',d.id)
+    option.dataset.asof = d.asof
+    return option
+  }))
   if (datasets.some(d => d.id === previous)) select.value = previous
   if (!datasets.length) select.add(new Option('暂无行情数据',''))
   select.dispatchEvent(new Event('change'))
@@ -119,7 +144,7 @@ function collectStrategies(entries) {
 function bindResearchForm() {
   const legend = [
     ['waiting','未开始（含排队）'], ['running','计算中'], ['done','已完成'],
-    ['memory','等待可用资源'], ['failed','失败或上游失败']
+    ['memory','等待可用资源'], ['failed','计算失败'], ['blocked','受阻（上游失败，未执行）']
   ]
   el('graph-legend').replaceChildren(...legend.map(([state,label]) => {
     const item = node('li','')
@@ -139,7 +164,14 @@ function bindResearchForm() {
     el('empty').hidden = !!entries.length
     el('count').textContent = entries.length+' / 8 份文件'
   }
-  el('datasets').onchange = updateActions
+  el('datasets').onchange = () => {
+    const note = el('market-note')
+    const selected = el('datasets').selectedOptions[0]
+    note.hidden = !selected?.value
+    note.textContent = note.hidden ? '' : '行情截至 ' + selected.dataset.asof +
+      (selected.value.includes('固定池') ? '。固定池日期为名单快照日。历史回测沿用同一名单，可能有幸存者偏差。' : '')
+    updateActions()
+  }
   function showParams() {
     updateActions()
     el('bulk-label').hidden = entries.length < 2 && !entries[0]?.schema
@@ -187,7 +219,7 @@ function bindResearchForm() {
             if (!source.trim()) throw Error(file.name+' 没有策略代码')
             return [file.name,source]
           }))
-        : await get('/stock-examples')
+        : await get('/'+el('example-group').value+'-examples')
       if (entries.length + additions.length > 8) throw Error('每批最多 8 组配置，请先移除部分策略')
       additions.map(([name,source]) => ({name,source,schema:parameterSchema(source,name)}))
         .forEach(appendStrategy)
@@ -314,8 +346,9 @@ function stageGraph(tasks, edges) {
     const state = ['preview','failed','blocked','running','memory','ready','offline','pending','waiting']
       .find(state => items.some(t => t.state === state)) || 'done'
     const label = items[0].stage_label
+    const issue = state === 'failed' || state === 'blocked'
     return {name:kind,kind,state,items,stage_label:label,
-      label:label+'\n'+(state==='preview' ? items.length+' 个任务' : done+' / '+items.length)}
+      label:label+'\n'+(state==='preview' ? items.length+' 个任务' : issue ? stateLabel[state] : done+' / '+items.length)}
   })
   return {stages,links:Array.from(links.values())}
 }
@@ -479,23 +512,28 @@ function renderResearchResults(data) {
   const reports = data.strategies.map((title,i) => {
     const id = 's'+(i+1)+'/report'
     const task = data.tasks.find(t => t.name === id)
-    const error = data.tasks.find(t => t.state === 'failed' && t.uses.includes(i))
-    return {id,title:(i+1)+' · '+title,result:data.results[id],state:task?.state,error}
+    const failures = new Map()
+    for (const t of data.tasks) {
+      if (t.state !== 'failed' || !t.uses.includes(i)) continue
+      if (!failures.has(t.kind)) failures.set(t.kind, {label:t.stage_label, count:0, uses:t.uses.length})
+      failures.get(t.kind).count++
+    }
+    return {id,title:(i+1)+' · '+title,result:data.results[id],state:task?.state,errors:[...failures.values()]}
   })
   const key = JSON.stringify([el('runs').value,reports])
   if (lastRanking === key) return
   lastRanking = key
-  for (const {id,title,result,state,error} of reports) {
+  for (const {id,title,result,state,errors} of reports) {
     const group = node('details','')
     group.dataset.id = id
     group.open = open.has(id)
     if (result === undefined) {
       const pending = node('p',title+'　'+(stateLabel[state] || '等待报告'))
-      if (error) {
+      if (errors.length) {
         pending.className = 'issue'
-        const stage = error.name === id ? '' : ' · '+error.stage_label
-        pending.textContent = title+'　'+(error.name === id ? '报告生成失败' : '上游失败')+
-          stage+' · 请检查这一步的输入字段、参数和返回值'
+        const reasons = errors.map(({label,count,uses}) =>
+          '「'+label+'」有 '+count+' 个任务失败'+(uses > 1 ? '（共享步骤，影响 '+uses+' 份策略）' : ''))
+        pending.textContent = title+'　'+(state === 'failed' ? '报告生成失败' : '报告受阻')+' · '+reasons.join('、')
       }
       details.push(pending)
       continue
@@ -536,6 +574,10 @@ function bindStrategyGuide() {
   const tabs = guide.querySelectorAll('[data-page]')
   const steps = guide.querySelectorAll('[data-step]')
   const source = el('custom-sample').textContent
+  el('starter-code').append(codeExample('my_strategy.py',el('field-example').textContent))
+  el('starter-download').onclick = () => downloadTemplate('field-example','my_strategy.py')
+  el('full-source').append(codeExample('标准策略模板.py',source))
+  el('portfolio-code').append(codeExample('因子选股示例.py',el('strategy-sample').textContent))
   const method = name => {
     const start = source.indexOf('    def '+name+'(')
     const body = source.slice(start).split('\n')
@@ -565,6 +607,11 @@ function bindStrategyGuide() {
   steps.forEach((button,i) => button.onclick = () => selectStep(i))
   selectStep(0)
   function showPage(name) {
+    if (name === 'dictionary') {
+      el('field-market').value = el('datasets').value
+      el('field-search').value = ''
+      renderFields()
+    }
     tabs.forEach(tab => {
       const current = tab.dataset.page === name
       el(tab.dataset.page).hidden = !current
@@ -573,13 +620,18 @@ function bindStrategyGuide() {
     guide.scrollTop = 0
   }
   tabs.forEach(tab => tab.onclick = () => showPage(tab.dataset.page))
-  guide.querySelector('[data-goto]').onclick = () => {
-    showPage('library')
-    el('function-search').focus()
+  for (const button of guide.querySelectorAll('[data-goto]')) {
+    button.onclick = () => showPage(button.dataset.goto)
+  }
+  el('field-search').oninput = renderFields
+  el('field-market').onchange = renderFields
+  el('open-fields').onclick = () => {
+    guide.showModal()
+    showPage('dictionary')
   }
   el('open-guide').onclick = () => {
     guide.showModal()
-    showPage('flow')
+    showPage('start')
   }
   el('close-guide').onclick = () => guide.close()
   el('guide-download').onclick = () => el('download-custom').click()

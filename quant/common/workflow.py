@@ -5,6 +5,7 @@ from inspect import signature
 import polars as pl
 
 from factors import OPERATORS
+from ..data.market import load_bars, required_fields
 from ..data.storage import load_frame, stock_layout
 
 
@@ -104,7 +105,9 @@ def run_stage(implementation, plan, kind, parents, partition=None):
             else:
                 _, partitions, dates = stock_layout(plan["dataset_version"])
             previous = pl.DataFrame({"trade_date": dates, "_previous_session": [None]+dates[:-1]})
-            inputs[key] = load_frame(partitions[partition]).join(
+            # Public operators keep their versioned input contract, even in mixed batches.
+            fields = () if "public" in stage else required_fields(implementation)
+            inputs[key] = load_bars(partitions[partition], fields).join(
                 previous, on="trade_date", how="left", maintain_order="left")
             continue
         scope = plan["stages"][source]["by"]

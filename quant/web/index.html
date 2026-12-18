@@ -38,7 +38,14 @@ textarea{font-family:monospace;resize:vertical}
 aside{min-width:0}
 .step,.badge,.chip{display:inline-block;background:var(--soft);color:var(--teal);padding:3px 10px;border-radius:7px;font-size:13px;font-weight:600}
 .step{margin-right:9px}
-#datasets,#demo-strategy{width:100%}
+#datasets,#example-group,#demo-strategy{width:100%}
+#open-fields{margin-top:10px;border:0;padding:3px 0;color:var(--teal)}
+#field-list td:first-child{font:600 14px ui-monospace,monospace;color:#175a58}
+#field-list th{position:sticky;top:0}
+#field-list td:nth-child(2){white-space:nowrap}
+#field-search{flex:1;min-width:155px}
+#field-list{margin:12px 0;border:1px solid var(--line);border-radius:10px}
+#field-list:empty{display:none}
 #drop{display:grid;justify-items:center;gap:5px;margin:16px 0 10px;border:1.5px dashed #86b7b2;background:#f4fbfa;border-radius:12px;padding:23px 8px;color:var(--teal);cursor:pointer}
 #drop:hover,#drop.over,#drop:focus-within{background:var(--soft);border-color:var(--teal)}
 #strategy-files{position:absolute;width:1px;height:1px;opacity:0;padding:0}
@@ -160,12 +167,18 @@ dialog::backdrop{background:#14283d66}
 <div class="panel">
 <h2><span class="step">01</span>选择行情</h2>
 <select id="datasets" aria-label="行情数据集" required><option value="">请先连接平台</option></select>
+<button type="button" id="open-fields" disabled>查看行情数据字典 →</button>
+<small id="market-note" class="muted" hidden></small>
 </div>
 <div class="panel">
 <h2><span class="step">02</span>添加策略</h2>
 <label id="drop"><input id="strategy-files" type="file" multiple accept=".py">
 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
 选择文件或拖到这里<small>可信 .py 文件 · 每份 ≤ 256 KiB</small></label>
+<select id="example-group" aria-label="示例策略分类">
+<option value="stock">带子任务 · 5 份因子与轮换策略</option>
+<option value="independent">独立策略 · 3 份独立回测</option>
+</select>
 <button type="button" id="demo-strategy" disabled>载入示例策略</button>
 </div>
 <div class="panel">
@@ -216,12 +229,36 @@ dialog::backdrop{background:#14283d66}
 <div class="guide-head">
 <div class="row"><h2 id="guide-title">策略编写指南</h2><button id="close-guide" type="button">关闭</button></div>
 <nav aria-label="指南目录">
-<button data-page="flow" aria-current="true">计算流程</button>
+<button data-page="start" aria-current="true">从零开始</button>
+<button data-page="flow">编写 workflow</button>
+<button data-page="dictionary">行情数据字典</button>
 <button data-page="library">公共函数库</button>
+<button data-page="templates">回测模板</button>
 <button data-page="file">文件与提交</button>
 </nav>
 </div>
-<div class="guide-page" id="flow">
+<div class="guide-page" id="start">
+<h3>第一份策略 · 统计收盘高于开盘的记录</h3>
+<p>选一份有开盘价和收盘价的行情。把下方代码保存为 <code>my_strategy.py</code>，上传后直接预览。这里每只股票每个交易日算一条记录，先按股票分组计数，再把各组相加。</p>
+<div id="starter-code"></div>
+<button id="starter-download">下载这份完整示例 ↓</button>
+<h3>从自己的研究问题出发，改这四处</h3>
+<ol>
+<li><strong>选字段。</strong>在「行情数据字典」查列名，写进 <code>market_fields</code>。不写时读取全部行情列。</li>
+<li><strong>定参数。</strong><code>prepare(self, params)</code> 收到一组参数字典，检查取值后返回字典。没有参数就返回 <code>{}</code>。需要网页表单时再加 <code>PARAMETER_SCHEMA</code>，写法见「文件与提交」。</li>
+<li><strong>写公式。</strong><code>count(self, data, params)</code> 收到一组股票的 Polars 表和参数，返回一个整数。试把 <code>&gt;</code> 改成 <code>&lt;</code> 就能统计收盘低于开盘的记录，同时改掉报告里的标题。<code>summary</code> 收到整数列表，返回报告字典。方法名可以自定。</li>
+<li><strong>连步骤。</strong><code>workflow(self, data, params)</code> 收到行情引用和处理好的参数。每次 <code>apply</code> 返回下一份结果引用。最后返回报告引用。文件末尾用 <code>STRATEGY = MyStrategy()</code> 指定入口。</li>
+</ol>
+<p>例如两组分别得到 12 和 8，报告会显示「收盘高于开盘的记录数 20」。选择「检查并预览依赖图」应看到分组计数 → 汇总 → 报告。确认后点「开始计算」。</p>
+<h3>什么时候需要导入平台接口？</h3>
+<p>只写自己的方法可以不导入任何平台模块。公共函数、合并输入和回测模板一律从 <code>quant.api</code> 按需导入。Polars 等第三方库单独导入。</p>
+<pre>from quant.api import clean, momentum, combine, ID, DAY, KEYS</pre>
+<p><code>ID</code> 是股票标识列名 instrument_id，<code>DAY</code> 是日期列名 trade_date，<code>KEYS</code> 是这两个列名组成的列表。可用 <code>left.join(right, on=KEYS)</code> 对齐两张表。</p>
+<button class="guide-next" data-goto="flow">下一步 · 怎样让两条分支并行计算 →</button>
+</div>
+<div class="guide-page" id="flow" hidden>
+<p>下面是「标准策略模板」中的双分支例子。选择步骤查看对应代码。预览时平台只记录依赖，执行时才把真实表格交给计算函数。不要在 workflow 内读取行数或根据表中数值判断条件。</p>
+<details><summary>查看可直接运行的完整文件</summary><div id="full-source"></div></details>
 <h3>示例 · 有多少条记录同时具备动量和波动率？</h3>
 <p>同一只股票在两个交易日都有这两项指标，就算两条记录。点击下方步骤，查看模板中对应的代码。</p>
 <div class="flow-map" aria-label="模板计算流程">
@@ -233,7 +270,8 @@ dialog::backdrop{background:#14283d66}
 <div id="step-note" aria-live="polite"></div>
 <h3>怎样把步骤连起来？</h3>
 <p><code>上一步.apply(函数名, by=分组方式)</code> 声明下一步。第一个参数写公共函数名（如 <code>clean</code>）或自己的方法（如 <code>self.count</code>），不加括号。公共函数需要的额外参数直接写在后面，如 <code>window=60</code>。</p>
-<p><code>combine(mom=m, vol=v)</code> 把两条分支的结果分别命名为 <code>mom</code> 和 <code>vol</code>。接着用 <code>.apply(self.count, ...)</code> 指定接收它们的函数。输入可以超过两个，每个名字都要与函数的参数对应。</p>
+<p><code>combine(mom=m, vol=v)</code> 把两条分支的结果分别命名为 <code>mom</code> 和 <code>vol</code>。接着用 <code>.apply(self.count, ...)</code> 指定接收它们的函数。输入可以超过两个，每个名字都要与函数的参数对应。<code>combine</code> 返回一组具名引用，本身不拼表、不生成计算任务。</p>
+<p><code>label="我的步骤"</code> 可选，用来给图上节点命名。相同输入、参数和分组的同一公共函数可跨策略复用。自定义方法独立执行。</p>
 <details><summary>怎么选 by？</summary>
 <p><code>partition</code> 按股票分组，保留每只股票的历史。读取原始行情从这里开始。</p>
 <p><code>date</code> 按日期分段，同一天的所有股票放在一起。上一步的表格要保留交易日列 <code>trade_date</code>。</p>
@@ -246,18 +284,79 @@ dialog::backdrop{background:#14283d66}
 </details>
 <button class="guide-next" data-goto="library">查找可直接使用的计算函数 →</button>
 </div>
+<div class="guide-page" id="dictionary" hidden>
+<div class="row">
+<select id="field-market" aria-label="浏览行情字典，不改变提交选择"></select>
+<input type="search" id="field-search" aria-label="搜索行情字段" placeholder="搜索字段，例如「成交额」或 open">
+<span class="muted" id="field-count" role="status"></span>
+</div>
+<p id="field-info"></p>
+<div id="field-list" class="scroll"></div>
+<details id="field-help"><summary>如何在策略中读取开盘价和收盘价？</summary>
+<p>在策略类中用 <code>market_fields</code> 列出所需字段，再把原始行情交给自己的方法。股票标识和交易日期会自动带上。预览时会检查所选市场是否提供这些字段。</p>
+<pre id="field-example">class MyStrategy:
+    market_fields = ["open", "close", "ambiguous"]
+
+    def prepare(self, params):
+        return {}
+
+    def workflow(self, data, params):
+        counts = data.apply(self.count, by="partition")
+        return counts.apply(self.summary, by="all")
+
+    def count(self, data, params):
+        return data.filter(~data["ambiguous"],
+                           data["close"] &gt; data["open"]).height
+
+    def summary(self, data, params):
+        return {"收盘高于开盘的记录数": sum(data)}
+
+STRATEGY = MyStrategy()</pre></details>
+<p><code>market_fields</code> 可选。省略时，自定义方法读取全部行情列。声明后只读取所选字段，并自动带上股票标识和交易日期。</p>
+</div>
 <div class="guide-page" id="library" hidden>
 <h3>选择一个函数，查看输入、输出和写法</h3>
 <p>把导入语句放到文件开头，计算步骤放进 <code>workflow</code>。示例从原始行情开始，已有的步骤只需写一次。把最后得到的变量传给下一步，再汇总成报告。</p>
 <div class="row"><input id="function-search" type="search" placeholder="搜索名称或用途，例如「动量」「beta」" aria-label="搜索公共函数"><span id="function-count" class="muted" role="status"></span></div>
 <div id="function-list"></div>
 </div>
+<div class="guide-page" id="templates" hidden>
+<h3>想输出持仓和收益时，选一个模板</h3>
+<p>两种模板都提供 prepare 和 workflow。输入是原始行情和参数，输出包含回测天数、累计收益、最大回撤、年化夏普、日均换手和最后持仓。默认等权，按换手计费。下方代码均可单独保存上传。</p>
+<details open><summary>Portfolio(schema, weights) · 组合现成因子</summary>
+<p>传入参数定义和因子权重字典，返回策略实例。为每个使用的因子提供同名窗口，再加持股上限 top 和换手成本 cost_bps（基点）。每项使用整数，填写 default、min、max。每天标准化后按权重加总，分数高的优先。</p>
+<p>可用键为 mom 动量、vol 波动、liq 流动性、rev 反转、beta 贝塔。下方示例组合动量、波动和流动性。</p>
+<div id="portfolio-code"></div></details>
+<details><summary>IndependentPortfolio(schema) · 自己定义一个信号</summary>
+<p>继承这个类并实现 <code>signal(self, params)</code>。输入为整理好的参数字典，返回一个 Polars 表达式，值越大越优先。模板按股票分别计算，能用 clean 输出的 ret、amount、volume 等列。下面按最近 20 日的平均收益打分。</p>
+<pre id="signal-sample">import polars as pl
+from quant.api import IndependentPortfolio
+
+PARAMETER_SCHEMA = {
+    "title": "平均收益",
+    "fields": {
+        "window": {"label":"窗口","type":"integer","default":20,"min":2,"max":504},
+        "top": {"label":"持股上限","type":"integer","default":30,"min":1,"max":200},
+        "cost_bps": {"label":"成本","type":"integer","default":10,"min":0,"max":1000}
+    }
+}
+
+class MeanReturn(IndependentPortfolio):
+    def signal(self, params):
+        return pl.col("ret").rolling_mean(params["window"])
+
+STRATEGY = MeanReturn(PARAMETER_SCHEMA)</pre></details>
+<details><summary>自定义流程时如何复用 Portfolio 的方法？</summary>
+<p><code>rank(self, params, **signals)</code> 按权重键接收含 KEYS 和 value 的因子表，返回每天得分最高的 top 只股票及 score。</p>
+<p><code>match(self, picks, returns, params)</code> 接收选股表和 forward 的次日收益表，返回按 KEYS 匹配的持仓收益表。收益只用于回测。</p>
+<p><code>backtest(self, data, params)</code> 输入所有日期的持仓收益表，输出报告字典。用 <code>by="all"</code> 保持跨日持仓连续。</p></details>
+</div>
 <div class="guide-page" id="file" hidden>
 <h3>一个策略只需上传一份 .py 文件</h3>
-<p>先下载标准模板，直接试跑一次。改写时保留下面三个部分。</p>
+<p>可以自己写一个普通 Python 类，无需继承 Portfolio，也无需导入平台模块。PARAMETER_SCHEMA 用于生成表单，可选。若从模板中删去它，也要改掉引用它的代码。必需的是以下三项。</p>
 <ol>
 <li><strong>检查参数 · prepare(self, params)</strong><p>网页输入窗口 20 天，函数收到 <code>{"window": 20}</code>。补齐默认值并检查范围，返回参数字典。没有参数时返回 <code>{}</code>。</p></li>
-<li><strong>安排步骤 · workflow(self, data, params)</strong><p><code>data</code> 代表原始行情，<code>params</code> 是上一步确认的参数。用 <code>apply</code> 和 <code>combine</code> 写出先后关系。这里拿到的是结果引用，读取表格和计算数值请放在自己的计算函数里。</p>
+<li><strong>安排步骤 · workflow(self, data, params)</strong><p><code>data</code> 代表原始行情，<code>params</code> 是上一步确认的参数。用 <code>data.apply(self.方法名, by="partition")</code> 安排自己的方法。需要合并多个输入时才用 <code>combine</code>。这里拿到的是结果引用，读取表格和计算数值请放在自己的计算函数里。</p>
 <p>用 <code>return</code> 指定最终结果。需要多个输出时可以返回 <code>combine(a=x, b=y)</code>。只有生成最终结果需要的步骤才会执行。</p></li>
 <li><strong>保留文件末尾的策略入口</strong><pre>STRATEGY = MyStrategy()</pre>类名可以改，等号右边跟着改。左边保留大写的 <code>STRATEGY</code>。</li>
 </ol>
@@ -273,7 +372,7 @@ dialog::backdrop{background:#14283d66}
 <div id="reports" hidden>
 <section><div class="row"><h2>计算批次</h2><div class="toolbar"><select id="runs" aria-label="计算批次"></select><button id="refresh" disabled>刷新</button>
 <label class="toggle"><input id="live" type="checkbox" checked>自动刷新</label></div></div>
-<p id="meta">连接平台后查看历史批次</p><progress id="bar" aria-label="已完成任务" value="0" max="1"></progress><p id="status"></p></section>
+<p id="meta">连接平台后查看历史批次</p><progress id="bar" aria-label="已结束任务（含失败和受阻）" value="0" max="1"></progress><p id="status"></p></section>
 <section id="results" hidden><h2>策略报告</h2><div id="groups"></div>
 <div id="metrics" hidden>
 <p class="note muted">模拟回测仅供研究。各策略起算日可能不同，行情未完整处理分红和拆股，缺失次日收益按零计算，收益可能偏高。</p>
@@ -306,7 +405,7 @@ dialog::backdrop{background:#14283d66}
 </section>
 
 </div></main>
-<script id="strategy-sample" type="text/plain">from factors.portfolio import Portfolio
+<script id="strategy-sample" type="text/plain">from quant.api import Portfolio
 
 # 保留字段格式。窗口、持股上限和成本可以在网页调整。
 PARAMETER_SCHEMA = {
@@ -353,8 +452,7 @@ PARAMETER_SCHEMA = {
 # 修改下面三个权重，分别对应动量、波动率和流动性。
 STRATEGY = Portfolio(PARAMETER_SCHEMA, {'mom': 0.6, 'vol': -0.2, 'liq': 0.2})
 </script>
-<script id="custom-sample" type="text/plain">from factors import clean, momentum, volatility, KEYS
-from quant.common.workflow import combine
+<script id="custom-sample" type="text/plain">from quant.api import clean, momentum, volatility, KEYS, combine
 
 # 可选。使用 JSON 格式，最后一个右大括号顶格。
 PARAMETER_SCHEMA = {
@@ -443,8 +541,13 @@ function render(data) {
   el('results').hidden = false
   running = data.tasks.some(task => !['done','failed','blocked'].includes(task.state))
   el('bar').max = data.tasks.length
-  el('bar').value = done
-  el('status').textContent = '已完成 ' + done + ' / ' + data.tasks.length + ' 个任务' + (failed ? ' · '+failed+' 个失败 · '+blocked+' 个受阻' : '')
+  const finished = done + failed + blocked
+  el('bar').value = finished
+  const reports = Object.keys(data.results).length
+  el('status').textContent = (running ? '计算中' : '批次已结束') +
+    ' · 已生成 '+reports+' / '+data.strategies.length+' 份报告' +
+    ' · '+finished+' / '+data.tasks.length+' 个任务已结束' +
+    (failed ? '（'+done+' 个成功，'+failed+' 个失败，'+blocked+' 个受阻）' : '')
   latestGraph = data
   if (!el('reports').hidden) renderGraph(data, currentRun)
   renderResearchResults(data)
@@ -469,11 +572,21 @@ async function refresh(list, selected) {
       fillDatasets(datasets)
       const previous = selected || select.value
       select.replaceChildren(...runs.map(r => {
-        const option = new Option(r.created + ' · ' + r.dataset,r.id)
+        const option = new Option(r.created + ' · ' + r.dataset + ' · ' + r.id.slice(0,8),r.id)
         option.dataset.description = ['行情截至 '+r.asof_date,r.stocks+' 个标的'].join(' · ')
         return option
       }))
       if (runs.some(r => r.id === previous)) select.value = previous
+      else if (selected) {
+        select.selectedIndex = -1
+        el('results').hidden = el('topology').hidden = true
+        el('status').textContent = '找不到指定批次，请从列表选择其他批次。'
+        el('meta').textContent = selected
+        el('bar').value = 0
+        currentRun = latestGraph = null
+        running = false
+        return
+      }
       el('refresh').disabled = false
     }
     if (!select.value || currentRun !== select.value) {
@@ -515,12 +628,17 @@ function showReports(show) {
 }
 el('edit-tab').onclick = () => showReports(false)
 el('report-tab').onclick = () => showReports(true)
+const linkedRun = /^#run=([a-f0-9]{32})$/.exec(location.hash)?.[1]
+if (linkedRun) showReports(true)
 el('connection').onsubmit = event => {
   event.preventDefault()
-  refresh(true)
+  refresh(true, el('runs').value || linkedRun)
 }
 el('refresh').onclick = () => refresh(true)
-el('runs').onchange = () => refresh(false)
+el('runs').onchange = () => {
+  history.replaceState(null,'','#run='+el('runs').value)
+  refresh(false)
+}
 el('live').onchange = schedule
 function downloadTemplate(id, filename) {
   const source = new Blob([el(id).textContent], {type:'text/plain;charset=utf-8'})

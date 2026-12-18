@@ -1,12 +1,9 @@
-CREATE TABLE IF NOT EXISTS research_submissions (
- run_id CHAR(32) PRIMARY KEY, definition JSON NOT NULL,
- FOREIGN KEY(run_id) REFERENCES runs(id)
-) ENGINE=InnoDB;
-
 CREATE TABLE IF NOT EXISTS research_task_specs (
  run_id CHAR(32) NOT NULL, name VARCHAR(80) NOT NULL, selection_no INT NOT NULL,
  instrument_id VARCHAR(64), total_units INT NOT NULL,
- PRIMARY KEY(run_id,name), FOREIGN KEY(run_id,name) REFERENCES tasks(run_id,name)
+ PRIMARY KEY(run_id,name),
+ CONSTRAINT spec_selection FOREIGN KEY(run_id,selection_no) REFERENCES research_selections(run_id,selection_no),
+ FOREIGN KEY(run_id,name) REFERENCES tasks(run_id,name)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS research_hosts (

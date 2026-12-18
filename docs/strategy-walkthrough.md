@@ -81,7 +81,7 @@ flowchart LR
 
 ### 数据到底长什么样
 
-原始行情列包括 instrument_id、ticker、trade_date、close、factor、volume、ambiguous 和 _previous_session。clean 输出股票编号、日期、代码、成交量字段 volume 和收益率 ret。动量与波动率分别输出 instrument_id、trade_date、value 三列。count 返回一个整数。假设两个日期段分别返回 120 和 80，summary 收到 [120, 80]，给出 `{"有效记录数":200}`。这里的单位是股票与日期的组合数。
+clean 输出股票编号、日期、代码、成交量 volume、成交额 amount 和收益率 ret。如需直接读取成交量和成交额，在策略类上声明 `market_fields = ["volume", "amount"]`，通过 `data.apply(self.compute, by="partition")` 使用这两列。动量与波动率分别输出 instrument_id、trade_date、value 三列。count 返回一个整数。假设两个日期段分别返回 120 和 80，summary 收到 [120, 80]，给出 `{"有效记录数":200}`。这里的单位是股票与日期的组合数。
 
 ## 3　Master 怎样推导出任务执行顺序
 
@@ -113,7 +113,7 @@ flowchart LR
 <a id="demo"></a>
 ## 4　用真实行情比较两组 Topk-Dropout 策略
 
-[可上传文件](../demos/qlib_topk.py) 参考微软 Qlib 的 [Topk-Dropout 规则](https://qlib.readthedocs.io/en/latest/component/strategy.html) 与[调仓源码](https://github.com/microsoft/qlib/blob/main/qlib/contrib/strategy/signal_strategy.py)。Qlib 提供[行情采集脚本](https://github.com/microsoft/qlib/tree/main/scripts/data_collector)和[数据格式文档](https://qlib.readthedocs.io/en/latest/component/data.html)，原项目采用 .bin 等文件组织行情。本次在平台实现调仓规则，行情继续用 [BovDB](https://doi.org/10.7910/DVN/TMB4IG) 的 SQLite 归档，便于在同一数据版本下比较并行效果。
+[可上传文件](../examples/subtasks/qlib_topk.py) 参考微软 Qlib 的 [Topk-Dropout 规则](https://qlib.readthedocs.io/en/latest/component/strategy.html) 与[调仓源码](https://github.com/microsoft/qlib/blob/main/qlib/contrib/strategy/signal_strategy.py)。Qlib 提供[行情采集脚本](https://github.com/microsoft/qlib/tree/main/scripts/data_collector)和[数据格式文档](https://qlib.readthedocs.io/en/latest/component/data.html)，原项目采用 .bin 等文件组织行情。本次在平台实现调仓规则，行情继续用 [BovDB](https://doi.org/10.7910/DVN/TMB4IG) 的 SQLite 归档，便于在同一数据版本下比较并行效果。
 
 ```mermaid
 flowchart TD
@@ -136,7 +136,7 @@ flowchart TD
 
 四个因子各自标准化后按 0.2、0.4、−0.3、0.1 加权。持仓目标 30 只。比如昨日持有 A、B，今日排序为 C、D、A、B，目标 2 只、每日主动替换 1 只。保留排名更高的旧仓 A，以 C 换出 B。次日从 A、C 接着算。所以评分可按日期段并行，轮换须按时间顺序处理。次日收益只在选股完成后用于结算。
 
-**如何复现**　按 [README](../README.md) 启动平台。选 brazil-v1，上传一次 demos/qlib_topk.py，勾选「批量填写参数（JSON）」，填入下列数组。先预览，再开始计算。两个报告按输入顺序对应 drop 2 和 10。
+**如何复现**　按 [README](../README.md) 启动平台。选 brazil-v1，上传一次 examples/subtasks/qlib_topk.py，勾选「批量填写参数（JSON）」，填入下列数组。先预览，再开始计算。两个报告按输入顺序对应 drop 2 和 10。
 
 ```json
 [{"drop":2},{"drop":10}]

@@ -178,6 +178,9 @@ TaskSpec 描述任务所属阶段、策略序号、分片和单位数。TaskLeas
 | [`root()`](../quant/data/storage.py#L13) | 返回共享根目录 |
 | [`path_for(key)`](../quant/data/storage.py#L17) | 将相对键解析为目录内路径，禁止越界 |
 | [`save_frame(frame, directory)`](../quant/data/storage.py#L24) | 写压缩 Parquet，返回文件键和行数 |
+| [`standardize(frame, market)`](../quant/data/market.py) | 统一行情列和类型，保留各市场特有字段 |
+| [`dictionary(source)`](../quant/data/market.py) | 按数据版本生成工作台行情字典 |
+| [`load_bars(ref, fields)`](../quant/data/market.py) | 按策略声明读取行情列，未声明则读取全部行情列 |
 | [`load_frame(ref, dates=None)`](../quant/data/storage.py#L32) | 按引用读取表格，可按日期闭区间过滤 |
 | [`publish_manifest(manifest)`](../quant/data/storage.py#L39) | 补日历并按内容哈希发布清单，返回版本引用 |
 | [`catalog(source)`](../quant/data/storage.py#L57) | 校验哈希，返回解析后的清单 |
@@ -186,7 +189,7 @@ TaskSpec 描述任务所属阶段、策略序号、分片和单位数。TaskLeas
 | [`_sessions(paths)`](../quant/data/storage.py#L81) | 读取日期列、去重排序并缓存元组 |
 | [`date_ranges(dates, count=8)`](../quant/data/storage.py#L90) | 把交易日分成连续区间，返回区间名到首尾日期的映射 |
 
-[基础表](../quant/data/schema.sql) 保存 datasets 行情、runs 批次、tasks 任务与 edges 依赖。[研究表](../quant/data/research.sql) 保存 research_submissions 计划、research_task_specs 分片说明、research_hosts 容量与 task_rejections 内存退回记录。
+[基础表](../quant/data/schema.sql) 保存 datasets 行情、runs 批次、research_selections 策略配置、research_stages 计算阶段、tasks 任务与 edges 依赖。[研究表](../quant/data/research.sql) 保存 research_task_specs 分片说明、research_hosts 容量与 task_rejections 内存退回记录。
 
 ### [quant/data/repository.py](../quant/data/repository.py)
 
@@ -195,25 +198,25 @@ TaskSpec 描述任务所属阶段、策略序号、分片和单位数。TaskLeas
 | [`encode(obj)`](../quant/data/repository.py#L11) | 序列化为紧凑 JSON，拒绝 NaN 和无穷大 |
 | [`transaction()`](../quant/data/repository.py#L17) | 提供数据库游标，正常退出提交，最终关闭连接 |
 | [`init()`](../quant/data/repository.py#L30) | 执行两份 SQL 建表脚本 |
-| [`lock_run(cursor, run)`](../quant/data/repository.py#L38) | 锁住批次行，串行化同批状态变更 |
-| [`update(run, name, token, action, lease, error='')`](../quant/data/repository.py#L51) | 按有效凭证续期或登记错误，返回是否更新成功 |
-| [`runs()`](../quant/data/repository.py#L66) | 返回最近 50 个研究批次 |
-| [`register_market(dataset, source, asof, symbols, partitions)`](../quant/data/repository.py#L75) | 写入数据集元信息 |
-| [`market_source(dataset)`](../quant/data/repository.py#L81) | 按编号取数据清单引用，无记录返回空串 |
-| [`datasets()`](../quant/data/repository.py#L88) | 返回已登记的股票行情列表 |
-| [`create_research_run(run, dataset, definitions, nodes, order, edges)`](../quant/data/repository.py#L96) | 在一次事务里写批次、计划、任务、优先号和依赖 |
-| [`register_host(host, slots, memory)`](../quant/data/repository.py#L109) | 插入或刷新机器容量与最后在线时间 |
-| [`_recover(c, run)`](../quant/data/repository.py#L116) | 回收过期任务、传播阻塞，全部结束后记录完成时间 |
-| [`_active_runs(c)`](../quant/data/repository.py#L130) | 用现有游标按创建顺序查询活跃批次编号 |
-| [`active_runs()`](../quant/data/repository.py#L136) | 新建事务读取活跃批次列表 |
-| [`recover_and_measure(run)`](../quant/data/repository.py#L141) | 回收后统计可运行和正在运行的任务 |
-| [`claim_candidates(host, slot)`](../quant/data/repository.py#L151) | 检查主机最近 10 秒登记与槽位，返回预算和候选批次 |
-| [`claim_task(run, host, worker, memory, lease_seconds, token)`](../quant/data/repository.py#L159) | 按 READY 和退回记录选择一个任务，写入令牌、到期时间、尝试数并返回任务，无任务返回 None |
-| [`load_inputs(run, name)`](../quant/data/repository.py#L177) | 返回计划和按优先号排列的上游阶段与结果对 |
-| [`_lock_current_lease(c, lease)`](../quant/data/repository.py#L189) | 锁住并核对正在运行且未超时的凭证，返回布尔值 |
-| [`finish_task(lease: TaskLease, result)`](../quant/data/repository.py#L196) | 有效时写 done 和结果，返回是否成功 |
-| [`reject_task(lease: TaskLease, host, budget_mb, reason)`](../quant/data/repository.py#L205) | 记录主机预算、撤回任务并还原尝试数，返回是否成功 |
-| [`research_snapshot(run)`](../quant/data/repository.py#L218) | 按批次读取任务、边、报告、策略名和机器状态，未知批次返回 None |
+| [`lock_run(cursor, run)`](../quant/data/repository.py#L44) | 锁住批次行，串行化同批状态变更 |
+| [`update(run, name, token, action, lease, error='')`](../quant/data/repository.py#L58) | 按有效凭证续期或登记错误，返回是否更新成功 |
+| [`runs()`](../quant/data/repository.py#L73) | 返回最近 50 个研究批次 |
+| [`register_market(dataset, source, asof, symbols, partitions)`](../quant/data/repository.py#L81) | 写入数据集元信息 |
+| [`market_source(dataset)`](../quant/data/repository.py#L87) | 按编号取数据清单引用，无记录返回空串 |
+| [`datasets()`](../quant/data/repository.py#L94) | 返回已登记的股票行情列表 |
+| [`create_research_run(run, dataset, definitions, nodes, order, edges)`](../quant/data/repository.py#L123) | 在一次事务里写批次、计划、任务、优先号和依赖 |
+| [`register_host(host, slots, memory)`](../quant/data/repository.py#L137) | 插入或刷新机器容量与最后在线时间 |
+| [`_recover(c, run)`](../quant/data/repository.py#L144) | 回收过期任务、传播阻塞，全部结束后记录完成时间 |
+| [`_active_runs(c)`](../quant/data/repository.py#L158) | 用现有游标按创建顺序查询活跃批次编号 |
+| [`active_runs()`](../quant/data/repository.py#L164) | 新建事务读取活跃批次列表 |
+| [`recover_and_measure(run)`](../quant/data/repository.py#L169) | 回收后统计可运行和正在运行的任务 |
+| [`claim_candidates(host, slot)`](../quant/data/repository.py#L179) | 检查主机最近 10 秒登记与槽位，返回预算和候选批次 |
+| [`claim_task(run, host, worker, memory, lease_seconds, token)`](../quant/data/repository.py#L187) | 按 READY 和退回记录选择一个任务，写入令牌、到期时间、尝试数并返回任务，无任务返回 None |
+| [`load_inputs(run, name)`](../quant/data/repository.py#L206) | 返回当前任务所需的局部计划和按优先号排列的上游阶段与结果对 |
+| [`_lock_current_lease(c, lease)`](../quant/data/repository.py#L237) | 锁住并核对正在运行且未超时的凭证，返回布尔值 |
+| [`finish_task(lease: TaskLease, result)`](../quant/data/repository.py#L244) | 有效时写 done 和结果，返回是否成功 |
+| [`reject_task(lease: TaskLease, host, budget_mb, reason)`](../quant/data/repository.py#L253) | 记录主机预算、撤回任务并还原尝试数，返回是否成功 |
+| [`research_snapshot(run)`](../quant/data/repository.py#L266) | 按批次读取任务、边、报告、策略名和机器状态，未知批次返回 None |
 
 ## 6　策略实际计算
 
@@ -244,13 +247,13 @@ TaskSpec 描述任务所属阶段、策略序号、分片和单位数。TaskLeas
 | [`Portfolio.match(picks, returns, params)`](../factors/portfolio.py#L60) | 将选股表与次日收益匹配并保留空仓日期 |
 | [`Portfolio.backtest(data, params)`](../factors/portfolio.py#L65) | 按时间计算等权净收益与换手，返回天数、累计收益、回撤、夏普、换手、末日和持仓 |
 
-### [demos/qlib_topk.py](../demos/qlib_topk.py)
+### [examples/subtasks/qlib_topk.py](../examples/subtasks/qlib_topk.py)
 
 | 调用与输入 | 返回值或执行效果 |
 |---|---|
-| [`Rotation.prepare(params)`](../demos/qlib_topk.py#L26) | 复用 Portfolio 的校验并约束窗口关系和替换上限 |
-| [`Rotation.workflow(data, params)`](../demos/qlib_topk.py#L32) | 四条因子分支汇合评分，轮换后匹配收益并回测 |
-| [`Rotation.score(params, **signals)`](../demos/qlib_topk.py#L46) | 合并标准化因子，返回各股票每日得分表 |
-| [`Rotation.rotate(data, params)`](../demos/qlib_topk.py#L53) | 按日更新持仓，返回日期与股票编号表 |
+| [`Rotation.prepare(params)`](../examples/subtasks/qlib_topk.py#L26) | 复用 Portfolio 的校验并约束窗口关系和替换上限 |
+| [`Rotation.workflow(data, params)`](../examples/subtasks/qlib_topk.py#L32) | 四条因子分支汇合评分，轮换后匹配收益并回测 |
+| [`Rotation.score(params, **signals)`](../examples/subtasks/qlib_topk.py#L46) | 合并标准化因子，返回各股票每日得分表 |
+| [`Rotation.rotate(data, params)`](../examples/subtasks/qlib_topk.py#L53) | 按日更新持仓，返回日期与股票编号表 |
 
 [四份基础示例](../examples) 只声明参数与权重，复用 Portfolio。下载模板的 count 和 summary 是该示例自定义方法，平台只要求 prepare 与 workflow。

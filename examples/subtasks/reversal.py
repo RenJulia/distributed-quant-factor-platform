@@ -1,19 +1,26 @@
-from factors.portfolio import Portfolio
+from quant.api import Portfolio
 
 PARAMETER_SCHEMA = {
-  "title": "低风险",
+  "title": "反转",
   "fields": {
+    "rev": {
+      "label": "反转窗口（日）",
+      "type": "integer",
+      "default": 5,
+      "min": 2,
+      "max": 504
+    },
+    "liq": {
+      "label": "成交额窗口（日）",
+      "type": "integer",
+      "default": 20,
+      "min": 2,
+      "max": 504
+    },
     "vol": {
       "label": "波动窗口（日）",
       "type": "integer",
       "default": 60,
-      "min": 2,
-      "max": 504
-    },
-    "beta": {
-      "label": "贝塔窗口（日）",
-      "type": "integer",
-      "default": 252,
       "min": 2,
       "max": 504
     },
@@ -34,4 +41,4 @@ PARAMETER_SCHEMA = {
   }
 }
 
-STRATEGY = Portfolio(PARAMETER_SCHEMA, {'vol': -0.6, 'beta': -0.4})
+STRATEGY = Portfolio(PARAMETER_SCHEMA, {'rev': 0.5, 'liq': 0.3, 'vol': -0.2})

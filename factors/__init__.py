@@ -7,12 +7,17 @@ R = pl.col("ret")
 
 
 def clean(data):
-    data = data.filter(~pl.col("ambiguous") & (pl.col("close") > 0) & (pl.col("factor") > 0))
-    data = data.sort(KEYS).with_columns(price=pl.col("close") / pl.col("factor"))
+    data = data.filter(~pl.col("ambiguous") & (pl.col("close") > 0))
+    if "_return_price" in data.columns:
+        price = pl.col("_return_price")
+    else:
+        data = data.filter(pl.col("factor") > 0)
+        price = pl.col("close") / pl.col("factor")
+    data = data.sort(KEYS).with_columns(price=price)
     price = pl.col("price")
     change = price / price.shift(1).over(ID) - 1
     adjacent = pl.col(DAY).shift(1).over(ID) == pl.col("_previous_session")
-    return data.select(*KEYS, "ticker", "volume",
+    return data.select(*KEYS, "ticker", "volume", "amount",
                        pl.when(adjacent & change.is_between(-.5, 1)).then(change).alias("ret"))
 
 
@@ -44,7 +49,7 @@ def volatility(data, window):
 
 
 def liquidity(data, window):
-    return _panel(data, pl.col("volume").rolling_mean(window).log())
+    return _panel(data, pl.col("amount").rolling_mean(window).log())
 
 
 def reversal(data, window):
@@ -66,5 +71,6 @@ def standardize(data):
 
 # Scope and implementation version are part of the Master comparison key.
 OPERATORS = {fn.__name__: (fn, "partition", 1) for fn in
-             (clean, forward, market_sums, momentum, volatility, liquidity, reversal, beta)}
-OPERATORS.update(market=(market, "all", 1), standardize=(standardize, "date", 1))
+             (forward, market_sums, momentum, volatility, reversal, beta)}
+OPERATORS.update(clean=(clean, "partition", 2), liquidity=(liquidity, "partition", 2),
+                 market=(market, "all", 1), standardize=(standardize, "date", 1))

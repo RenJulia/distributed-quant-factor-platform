@@ -1,7 +1,17 @@
+import os
+from contextlib import nullcontext
 from dataclasses import FrozenInstanceError
+from tempfile import TemporaryDirectory
 from graphlib import CycleError
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
+
+import polars as pl
+
+from quant.common.strategy_loader import strategy
+from quant.common.workflow import run_stage
+from quant.data import repository as repo, storage
 
 from quant.client import launcher, research_worker
 from quant.master import research
@@ -86,3 +96,62 @@ class WorkerCapacityTests(unittest.TestCase):
             self.assertEqual(research.claim("node-a", "worker", 0, 0, 30), {"status": "wait"})
             self.assertEqual(research.claim("node-a", "worker", 0, 50, 30), {"status": "wait"})
         claim_task.assert_not_called()
+
+
+COUNT_SOURCE = """
+from factors import clean
+
+class Count:
+    title = "计数"
+
+    def prepare(self, params):
+        return params
+
+    def workflow(self, data, params):
+        cleaned = data.apply(clean, by="partition")
+        return cleaned.apply(self.count, by="date")
+
+    def count(self, data, params):
+        return data.height * params["weight"]
+
+STRATEGY = Count()
+"""
+
+
+@unittest.skipUnless(os.getenv("QUANT_TEST_MYSQL") == "1", "requires initialized MySQL")
+class ResearchDatabase(unittest.TestCase):
+    def test_shared_stage_and_private_parameters(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, QUANT_DATA_ROOT=tmp), repo.transaction() as c:
+            try:
+                with patch.object(repo, "transaction", side_effect=lambda: nullcontext(c)):
+                    self.run_batch()
+            finally:
+                c.connection.rollback()
+
+    def run_batch(self):
+        dataset = uuid4().hex
+        days = ["2026-01-05", "2026-01-06"]
+        bars = pl.DataFrame(dict(trade_date=days, instrument_id=["A"]*2, ticker=["A"]*2,
+                                 close=[10.,11.], factor=[1.]*2, volume=[1.]*2, amount=[10.,11.], ambiguous=[False]*2))
+        ref = storage.save_frame(bars, "test")
+        version = storage.publish_manifest({"assets": {"stock": [ref]}, "calendar": days})
+        repo.register_market(dataset, version, days[-1], 1, 1)
+        run = research.submit(dataset, [dict(source=COUNT_SOURCE, params={"weight": i}) for i in (2, 3)])
+        for _ in range(7):
+            token = uuid4().hex
+            task = repo.claim_task(run, "test", "worker", 1024, 30, token)
+            plan, parents = repo.load_inputs(run, task["name"])
+            stage = plan["stages"][task["kind"]]
+            impl = None
+            if "public" in stage:
+                self.assertEqual(stage["uses"], [0, 1])
+                self.assertFalse(plan["selections"])
+            elif stage["method"]:
+                impl = strategy(plan["selections"][stage["owner"]]["source"])
+            result = run_stage(impl, plan, task["kind"], parents, task["instrument_id"])
+            if isinstance(result, pl.DataFrame):
+                result = storage.save_frame(result, "test")
+            self.assertTrue(repo.finish_task(TaskLease(run, task["name"], token), result))
+        snapshot = repo.research_snapshot(run)
+        self.assertEqual(snapshot["results"], {"s1/report": [2, 2], "s2/report": [3, 3]})
+        self.assertEqual(snapshot["strategies"], ["计数", "计数"])

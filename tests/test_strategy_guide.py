@@ -1,4 +1,6 @@
 import json
+from html import unescape
+from pathlib import Path
 from inspect import signature
 from textwrap import indent
 from unittest import TestCase
@@ -6,12 +8,29 @@ from unittest.mock import patch
 
 from factors import OPERATORS
 from factors.catalog import strategy_functions
+from quant import api
 from quant.common.strategy_loader import strategy
 from quant.common.workflow import Workflow
 from quant.web.presentation import index_page, run_view
 
 
 class StrategyGuideTests(TestCase):
+    def test_api_preserves_registered_functions(self):
+        for name, (fn, _, _) in OPERATORS.items():
+            self.assertIn(name, api.__all__)
+            self.assertIs(getattr(api, name), fn)
+
+    def test_complete_guide_samples(self):
+        html = index_page().decode()
+        for name in ("field-example", "custom-sample", "strategy-sample", "signal-sample"):
+            with self.subTest(name=name):
+                code = html.split(f'id="{name}"', 1)[1].split(">", 1)[1].split("</", 1)[0]
+                if name == "custom-sample":
+                    template = Path(__file__).resolve().parents[1] / "docs/标准策略模板.py"
+                    self.assertEqual(code.strip(), template.read_text().strip())
+                impl = strategy(unescape(code) if name.endswith("example") or name == "signal-sample" else code)
+                self.assertIn("report", Workflow(impl).build(impl.prepare({})))
+
     def test_page_follows_registry_and_only_exports_public_fields(self):
         def demo(data):
             return data
@@ -30,6 +49,7 @@ class StrategyGuideTests(TestCase):
         for item in strategy_functions():
             with self.subTest(name=item["name"]):
                 self.assertTrue(item["inputs"] and item["output"])
+                self.assertTrue(item["imports"].startswith("from quant.api import "))
                 steps = item["example"]
                 result = steps.splitlines()[-1].split(" = ")[0]
                 source = (item["imports"] + "\nclass Example:\n"
