@@ -1,5 +1,6 @@
 """Public fields used by the researcher workspace."""
 import json
+import re
 from pathlib import Path
 
 from factors.catalog import strategy_functions
@@ -21,13 +22,45 @@ def _report(value):
     return value
 
 
+def _execution(task):
+    """Expose assignment and a safe status, never SQL, tokens or tracebacks."""
+    item = {"attempts": task.get("attempts", 0)}
+    match = re.fullmatch(r"([^/]+)/(\d+)-(\d+)", task.get("worker") or "")
+    if match:
+        item.update(host=match[1], slot=int(match[2]), pid=int(match[3]))
+    error = task.get("error_text") or ""
+    if task["state"] == "blocked":
+        item["reason"] = "上游失败"
+    elif task["state"] == "done" and not task.get("worker") and not task.get("attempts"):
+        item.update(reused=True, reason="复用上次结果")
+    elif error == "故障演练：成交额回测主动停止":
+        item["reason"] = "演练代码主动停止回测，请替换成交额策略"
+    elif error == "can't convert negative int to unsigned":
+        item["reason"] = "计算收到负整数，请检查窗口大小"
+    elif error == "Worker lease expired":
+        item["reason"] = "租约超时"
+    elif error.startswith("MySQL "):
+        item["reason"] = "数据库操作失败"
+    elif task["state"] == "failed":
+        item["reason"] = "计算失败"
+    elif error:
+        item["reason"] = "内存不足，已退回" if "内存" in error else "等待重试"
+    return item
+
+
 def run_view(detail):
     # The CLI keeps the full diagnostics. Browser reports only need step progress.
-    fields = ("name", "kind", "state", "selection_no", "uses", "stage_label")
+    fields = ("name", "kind", "state", "selection_no", "uses", "stage_label", "split_by")
     tasks = [{k: task[k] for k in fields if k in task} for task in detail["tasks"]]
+    for task, source in zip(tasks, detail["tasks"]):
+        if task.get("split_by") in ("partition", "date"):
+            task["shard"] = source["instrument_id"]
     view = dict(tasks=tasks, strategies=detail["strategies"], edges=detail["edges"])
     if "results" in detail:
         view["results"] = _report(detail["results"])
+        view["execution"] = {t["name"]: _execution(t) for t in detail["tasks"]}
+        view["hosts"] = [{k: h[k] for k in ("host", "slots", "memory_mb")}
+                         for h in detail.get("hosts", [])]
     return view
 
 

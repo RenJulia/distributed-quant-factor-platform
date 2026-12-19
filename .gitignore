@@ -1,5 +1,6 @@
 .venv/
 .env
+/client.env
 __pycache__/
 *.pyc
 
@@ -14,3 +15,6 @@ __pycache__/
 
 # Local market archives and derived partitions
 /data/
+
+# Local rotating service logs
+/logs/

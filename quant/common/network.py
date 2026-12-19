@@ -1,132 +1,199 @@
+"""FastAPI routes for the research workspace and the distributed executors."""
 import hmac
-import json
 import logging
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.request import Request, urlopen
 
-from ..data import repository as repo
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field, StrictInt
+from starlette.exceptions import HTTPException as HTTPError
+
 from ..config import ROOT, setting
+from ..data import repository as repo
+from ..data.market import dictionary
+from ..master import research
+from ..web.presentation import index_page, run_view, strategy_error
+from .http_client import request  # 保留原有客户端导入路径。
+
+__all__ = ["create_app", "request"]
 
 WEB = ROOT / "quant" / "web"
+MAX_BODY = 32 * 1024 * 1024
 
 
-class Handler(BaseHTTPRequestHandler):
-    def reply(self, value, status=200, mime="application/json"):
-        data = value if isinstance(value,bytes) else repo.encode(value).encode()
-        self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(data)
+class Selection(BaseModel):
+    source: str
+    params: dict = Field(default_factory=dict)
 
-    def authorized(self):
-        if hmac.compare_digest(self.headers.get("Authorization","").encode(),
-                               ("Bearer "+self.server.secret).encode()):
-            return True
-        self.reply({"error":"令牌无效"},401)
-        return False
 
-    # master处理浏览器工作台读取请求,(页面和脚本下载、数据集列表、批次列表、进度和结果查询)
-    def do_GET(self):
-        if self.path=="/":
-            from ..web.presentation import index_page
-            return self.reply(index_page(), mime="text/html")
-        if self.path in ("/cytoscape.js", "/research.js"):
-            file, mime = {
-                "/cytoscape.js": (WEB / "vendor/cytoscape.min.js", "text/javascript"),
-                "/research.js": (WEB / "research.js", "text/javascript"),
-            }[self.path]
-            return self.reply(file.read_bytes(), mime=mime)
-        if not self.authorized():
-            return
-        try:
-            if self.path in ("/stock-examples", "/independent-examples"):
-                group = "subtasks" if self.path == "/stock-examples" else "independent"
-                root = ROOT / "examples" / group
-                self.reply([[p.name, p.read_text()] for p in sorted(root.glob("*.py"))])
-            elif self.path=="/datasets":
-                from ..data.market import dictionary
-                self.reply([dict(id=row["id"], stocks=row["stocks"], asof=row["asof"],
-                                 fields=dictionary(row["source"])) for row in repo.datasets()])
-            elif self.path=="/runs":
-                self.reply([{k: row[k] for k in ("id", "dataset", "stocks", "asof_date", "created")}
-                            for row in repo.runs()])
-            elif self.path.startswith("/runs/"):
-                from ..master import research
-                run = self.path[6:]
-                detail = research.detail(run)
-                if detail is None:
-                    raise KeyError(run)
-                from ..web.presentation import run_view
-                self.reply(run_view(detail))
-            else:
-                self.reply({"error":"unknown path"},404)
-        except KeyError:
-            self.reply({"error":"未知批次"},404)
-        except Exception:
-            logging.exception("GET failed")
-            self.reply({"error":"暂时无法读取数据，请稍后重试"},500)
+class Batch(BaseModel):
+    dataset: str
+    strategies: list[Selection] = Field(min_length=1, max_length=8)
 
-    # master将提交策略、机器登记、任务领取、续租、错误上报交给对应的后端函数。
-    def do_POST(self):
-        if not self.authorized():
-            return
-        try:
-            n = int(self.headers.get("Content-Length",0))
-            if not 0 < n <= 32*1024*1024:
-                return self.reply({"error":"请求大小超限"},413)
-            body = json.loads(self.rfile.read(n))
-            lease = self.server.lease
-            # 	Launcher	上报本机可用资源，询问任务需求
-            if self.path=="/research/hosts":
-                from ..master import research
-                research.register(body["host"],body["slots"],body["memory"])
-                self.reply(research.demand(body.get("available")))
-            #Worker	申请领取任务
-            elif self.path=="/research/claim":
-                from ..master import research
-                self.reply(research.claim(body["host"],body["worker"],body["slot"],body["memory"],lease))
-            elif self.path == "/research/preview":
-                from ..master import research
-                from ..web.presentation import run_view
-                self.reply(run_view(research.preview(body["dataset"], body["strategies"])))
-            # 策略研究员前端后端衔接
-            elif self.path=="/runs":
-                from ..master import research
-                self.reply({"run":research.submit(body["dataset"],body["strategies"])},201)
-            elif self.path in ("/beat","/error"):
-                ok = repo.update(body["run"],body["name"],body["token"],self.path[1:],lease,
-                                 body.get("error",""))
-                self.reply({"ok":ok},200 if ok else 409)
-            else:
-                self.reply({"error":"unknown path"},404)
-        except (KeyError, ValueError, TypeError, SyntaxError) as e:
-            if self.path in ("/research/preview", "/runs"):
-                from ..web.presentation import strategy_error
-                self.reply({"error": strategy_error(e)}, 400)
-            else:
-                self.reply({"error":str(e)},400)
-        except Exception:
-            logging.exception("POST failed")
-            self.reply({"error":"暂时无法处理请求，请稍后重试"},500)
 
-    def log_message(self, *args):
-        pass
+class Resume(BaseModel):
+    run: str
+    replacements: dict[str, str] = Field(default_factory=dict)
 
-# 创建并配置 Master 的 HTTP 服务器,返回配置好的服务器
-def server(host,port,lease):
+
+class Host(BaseModel):
+    host: str
+    slots: StrictInt
+    memory: StrictInt
+    available: StrictInt | None = None
+
+
+class Claim(BaseModel):
+    host: str
+    worker: str
+    slot: StrictInt
+    memory: StrictInt
+
+
+class Lease(BaseModel):
+    run: str
+    name: str
+    token: str
+
+
+class Failure(Lease):
+    error: str = ""
+    category: str = ""
+
+
+def create_app(lease: int = 30) -> FastAPI:
     secret = setting("TOKEN")
     if not secret:
         raise ValueError("请设置 QUANT_TOKEN")
-    http = ThreadingHTTPServer((host,port),Handler)
-    http.secret, http.lease = secret, lease
-    return http
+    app = FastAPI(title="策略计算平台", redoc_url=None, redirect_slashes=False)
 
-# 启动器、worker的http服务
-def request(url, path, body=None):
-    req = Request(url.rstrip("/") + "/" + path,
-                  data=repo.encode(body).encode() if body is not None else None,
-                  headers={"Authorization":"Bearer "+setting("TOKEN",""),"Content-Type":"application/json"})
-    with urlopen(req,timeout=30) as response:
-        return json.load(response)
+    async def authorize(auth: HTTPAuthorizationCredentials | None = Depends(HTTPBearer(auto_error=False))):
+        if not auth or not hmac.compare_digest(auth.credentials.encode(), secret.encode()):
+            raise HTTPException(401, "令牌无效")
+
+    api = APIRouter(dependencies=[Depends(authorize)], responses={
+        401: {"description": "令牌无效"},
+        "4XX": {"description": "400 请求错误、404 未知批次或 413 请求大小超限",
+                "content": {"application/json": {"example": {"error": "请检查请求字段和类型"}}}},
+    })
+
+    @app.middleware("http")
+    async def limits(req, call_next):
+        if req.method == "POST":
+            length = req.headers.get("content-length", "")
+            if not length.isdecimal() or len(length) > 12 or not 0 < int(length) <= MAX_BODY:
+                return JSONResponse({"error": "请求大小超限"}, 413, headers={"Cache-Control": "no-store"})
+        response = await call_next(req)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.exception_handler(HTTPError)
+    async def http_error(req, exc):
+        return JSONResponse({"error": exc.detail}, exc.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_body(req, exc):
+        # Do not echo request bodies, uploaded code, or lease tokens.
+        message = "请检查请求字段和类型"
+        if any(e["loc"] == ("body", "strategies") for e in exc.errors()):
+            message = "每批须包含 1 至 8 个策略配置"
+        return JSONResponse({"error": message}, 400)
+
+    async def invalid_input(req, exc):
+        if req.method == "GET":
+            if isinstance(exc, KeyError):
+                return JSONResponse({"error": "未知批次"}, 404)
+            logging.exception("GET failed", exc_info=exc)
+            return JSONResponse({"error": "暂时无法读取数据，请稍后重试"}, 500)
+        message = strategy_error(exc) if req.url.path in ("/research/preview", "/research/resume", "/runs") else str(exc)
+        return JSONResponse({"error": message}, 400)
+
+    for error in (KeyError, ValueError, TypeError, SyntaxError):
+        app.add_exception_handler(error, invalid_input)
+
+    @app.exception_handler(Exception)
+    async def internal_error(req, exc):
+        message = "暂时无法读取数据" if req.method == "GET" else "暂时无法处理请求"
+        return JSONResponse({"error": message + "，请稍后重试"}, 500, headers={"Cache-Control": "no-store"})
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def workspace():
+        return HTMLResponse(index_page())
+
+    @app.get("/research.js", include_in_schema=False)
+    def workspace_script():
+        return FileResponse(WEB / "research.js", media_type="text/javascript")
+
+    @app.get("/cytoscape.js", include_in_schema=False)
+    def graph_script():
+        return FileResponse(WEB / "vendor/cytoscape.min.js", media_type="text/javascript")
+
+    def examples(group):
+        return [[p.name, p.read_text()] for p in sorted((ROOT / "examples" / group).glob("*.py"))]
+
+    @api.get("/stock-examples", summary="带子任务的示例策略")
+    def stock_examples():
+        return examples("subtasks")
+
+    @api.get("/independent-examples", summary="独立示例策略")
+    def independent_examples():
+        return examples("independent")
+
+    @api.get("/datasets", summary="行情与字段字典")
+    def datasets():
+        return [dict(id=r["id"], stocks=r["stocks"], asof=r["asof"], fields=dictionary(r["source"]))
+                for r in repo.datasets()]
+
+    @api.get("/runs", summary="历史批次")
+    def runs():
+        return [{k: r[k] for k in ("id", "dataset", "stocks", "asof_date", "created")} for r in repo.runs()]
+
+    @api.get("/runs/{run}", summary="查询任务、依赖图与报告")
+    def detail(run: str):
+        batch = research.detail(run)
+        if batch is None:
+            raise HTTPException(404, "未知批次")
+        return run_view(batch)
+
+    @api.post("/research/preview", summary="校验策略并预览依赖图")
+    def preview(body: Batch):
+        return run_view(research.preview(body.dataset, [s.model_dump() for s in body.strategies]))
+
+    @api.post("/runs", status_code=201, summary="提交策略，创建计算批次")
+    def submit(body: Batch) -> dict[str, str]:
+        return {"run": research.submit(body.dataset, [s.model_dump() for s in body.strategies])}
+
+    @api.post("/research/resume", status_code=201, summary="修正策略并续算")
+    def resume(body: Resume):
+        return research.resume(body.run, body.replacements)
+
+    @api.post("/research/hosts", summary="Launcher 上报容量并查询任务需求")
+    def register(body: Host):
+        research.register(body.host, body.slots, body.memory)
+        return research.demand(body.available)
+
+    @api.post("/research/claim", summary="Worker 领取就绪任务")
+    def claim(body: Claim):
+        return research.claim(body.host, body.worker, body.slot, body.memory, lease)
+
+    conflict = {409: {"description": "租约已失效", "content": {"application/json": {"example": {"ok": False}}}}}
+
+    @api.post("/beat", summary="任务续租", responses=conflict)
+    def beat(body: Lease, response: Response) -> dict[str, bool]:
+        ok = repo.update(body.run, body.name, body.token, "beat", lease)
+        if not ok:
+            response.status_code = 409
+        return {"ok": ok}
+
+    @api.post("/error", summary="上报策略或数据库异常", responses=conflict)
+    def report_error(body: Failure, response: Response) -> dict[str, bool]:
+        action = "database_error" if body.category == "database" else "error"
+        ok = repo.update(body.run, body.name, body.token, action, lease, body.error)
+        logging.warning("异常上报 run=%s task=%s category=%s accepted=%s", body.run, body.name, action, ok)
+        if not ok:
+            response.status_code = 409
+        return {"ok": ok}
+
+    app.include_router(api)
+    return app

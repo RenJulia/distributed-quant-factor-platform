@@ -28,13 +28,16 @@
 
 | 调用与输入 | 返回值或执行效果 |
 |---|---|
-| [`Handler.reply(value, status=200, mime='application/json')`](../quant/common/network.py#L14) | 将字节或对象写成带状态码和类型的 HTTP 响应 |
-| [`Handler.authorized()`](../quant/common/network.py#L23) | 比对请求令牌，返回布尔值，失败回复 401 |
-| [`Handler.do_GET()`](../quant/common/network.py#L31) | 按路径返回页面、脚本、示例、行情列表、批次或详情 |
-| [`Handler.do_POST()`](../quant/common/network.py#L66) | 解析请求体，分别处理预览、提交、机器登记、领取、心跳和异常。请求上限 32 MiB |
-| [`Handler.log_message(*args)`](../quant/common/network.py#L101) | 关闭默认访问日志 |
-| [`server(host, port, lease)`](../quant/common/network.py#L105) | 输入监听地址、端口和租约秒数，返回装好请求处理器和令牌的服务器 |
-| [`request(url, path, body=None)`](../quant/common/network.py#L114) | Launcher 或 Worker 发送带令牌的 GET 或 JSON POST，返回解码后的响应 |
+| `create_app(lease=30)` | 返回注册好路由和异常处理的 FastAPI 应用，租约单位为秒 |
+| `limits(req, call_next)`、`authorize(auth)` | 限制 POST 请求体为 32 MiB 以内，业务接口校验令牌 |
+| `workspace()`、`workspace_script()`、`graph_script()` | 返回网页及两个脚本 |
+| `stock_examples()`、`independent_examples()`、`datasets()` | 返回示例文件和源码，或行情和字段字典 |
+| `runs()`、`detail(run)` | 返回历史批次列表或指定批次的任务、依赖与报告 |
+| `preview(body: Batch)`、`submit(body: Batch)` | 输入行情和策略列表，预览返回图，提交返回批次号 |
+| `resume(body: Resume)` | 输入原批次号和可选修正源码，返回新批次号、复用数和待计算数 |
+| `register(body: Host)`、`claim(body: Claim)` | 登记机器并返回任务需求，或为 Worker 申请任务 |
+| `beat(body: Lease, response)`、`report_error(body: Failure, response)` | 续租或上报错误，返回 ok。租约失效时返回 409 |
+| [`request(url, path, body=None)`](../quant/common/http_client.py) | Launcher 或 Worker 发送带令牌的 GET 或 JSON POST，返回解码后的响应 |
 
 ## 2　工作台
 

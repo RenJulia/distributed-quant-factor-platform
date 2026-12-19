@@ -1,4 +1,5 @@
 import json
+import logging
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -18,13 +19,23 @@ def transaction():
     db = pymysql.connect(host=setting("DB_HOST","127.0.0.1"), port=int(setting("DB_PORT",33317)),
                          user=setting("DB_USER","quant"), password=setting("DB_PASSWORD"),
                          database=setting("DB_NAME","quant"), charset="utf8mb4",
-                         cursorclass=DictCursor, connect_timeout=8)
+                         cursorclass=DictCursor, connect_timeout=8, autocommit=False)
     try:
         with db.cursor() as c:
             yield c
         db.commit()
+    except BaseException:
+        # 连接中断时回滚也可能失败，保留最初的异常交给调用方处理。
+        try:
+            db.rollback()
+        except Exception:
+            logging.exception("MySQL rollback failed")
+        raise
     finally:
-        db.close()
+        try:
+            db.close()
+        except Exception:
+            logging.exception("MySQL close failed")
 
 
 def init():
@@ -63,6 +74,10 @@ def update(run,name,token,action,lease,error=""):
         key = (run,name,token)
         if action=="beat":
             c.execute("UPDATE tasks SET expires=TIMESTAMPADD(SECOND,%s,NOW(6))"+where,(lease,*key))
+        elif action=="database_error":
+            # 数据库操作已独立处理，撤销本次领取计数，不再重新执行策略。
+            c.execute("""UPDATE tasks SET state='failed',attempts=attempts-1,
+                         error_text=%s,token=NULL""" + where, (error[:500], *key))
         elif action=="error":
             c.execute("UPDATE tasks SET state=IF(attempts>=3,'failed','pending'),error_text=%s,token=NULL"+where,
                       (error[:500],*key))
@@ -120,7 +135,28 @@ def _stage(row):
     return stage
 
 
-def create_research_run(run, dataset, definitions, nodes, order, edges):
+def recovery_inputs(run):
+    """Load a closed failed batch without exposing strategy sources to the browser."""
+    with transaction() as c:
+        c.execute("""SELECT dataset,dataset_version,date_ranges FROM runs WHERE id=%s
+                     AND finished IS NOT NULL AND EXISTS (
+                         SELECT 1 FROM tasks WHERE run_id=runs.id AND state='failed')""", (run,))
+        row = c.fetchone()
+        if not row:
+            raise ValueError("请选择已结束且包含失败任务的批次")
+        c.execute("SELECT source,params FROM research_selections WHERE run_id=%s ORDER BY selection_no", (run,))
+        selections = [dict(source=s["source"], params=json.loads(s["params"])) for s in c]
+        c.execute("SELECT * FROM research_stages WHERE run_id=%s", (run,))
+        stages = {s["stage_id"]: _stage(s) for s in c}
+        c.execute("""SELECT t.name,t.kind,t.result,n.instrument_id FROM tasks t
+                     JOIN research_task_specs n USING(run_id,name)
+                     WHERE t.run_id=%s AND t.state='done' AND t.result IS NOT NULL""", (run,))
+        done = {t["name"]: (t["kind"], t["instrument_id"], json.loads(t["result"])) for t in c}
+    return row["dataset"], dict(dataset_version=row["dataset_version"], dates=json.loads(row["date_ranges"]),
+                                selections=selections, stages=stages), done
+
+
+def create_research_run(run, dataset, definitions, nodes, order, edges, *, reused=None):
     with transaction() as c:
         c.execute("INSERT INTO runs(id,dataset,dataset_version,date_ranges) VALUES (%s,%s,%s,%s)",
                   (run,dataset,definitions["dataset_version"],encode(definitions["dates"])))
@@ -132,6 +168,9 @@ def create_research_run(run, dataset, definitions, nodes, order, edges):
                       [(run,name,nodes[name].selection_no,nodes[name].instrument_id,nodes[name].total_units)
                        for name in order])
         c.executemany("INSERT INTO edges VALUES (%s,%s,%s)", [(run,child,parent) for parent,child in edges])
+        if reused:
+            c.executemany("UPDATE tasks SET state='done',result=%s WHERE run_id=%s AND name=%s",
+                          [(encode(value),run,name) for name,value in reused.items()])
 
 # 记录机器容量
 def register_host(host, slots, memory):
@@ -145,6 +184,8 @@ def _recover(c, run):
     c.execute("""UPDATE tasks SET state=IF(attempts>=3,'failed','pending'),token=NULL,
                  error_text='Worker lease expired' WHERE run_id=%s AND state='running'
                  AND expires<=NOW(6)""", (run,))
+    if c.rowcount:
+        logging.warning("租约到期 run=%s tasks=%s", run, c.rowcount)
     while c.execute("""UPDATE tasks t JOIN edges e ON e.run_id=t.run_id AND e.child=t.name
         JOIN tasks p ON p.run_id=e.run_id AND p.name=e.parent
         SET t.state='blocked',t.error_text='上游任务未成功'
@@ -187,7 +228,7 @@ def claim_candidates(host, slot):
 def claim_task(run, host, worker, memory, lease_seconds, token):
     with transaction() as c:
         lock_run(c, run)
-        c.execute(f"""SELECT t.name,t.kind,n.selection_no,n.instrument_id,n.total_units
+        c.execute(f"""SELECT t.name,t.kind,t.attempts,n.selection_no,n.instrument_id,n.total_units
                       FROM tasks t JOIN research_task_specs n USING(run_id,name)
                       LEFT JOIN task_rejections j ON j.run_id=t.run_id AND j.name=t.name AND j.host=%s
                       WHERE t.run_id=%s AND ({READY})
@@ -200,6 +241,7 @@ def claim_task(run, host, worker, memory, lease_seconds, token):
         c.execute("""UPDATE tasks SET state='running',worker=%s,attempts=attempts+1,token=%s,
                      expires=TIMESTAMPADD(SECOND,%s,NOW(6)),error_text=NULL WHERE run_id=%s AND name=%s""",
                   (worker,token,lease_seconds,run,task["name"]))
+        task["attempts"] += 1
         return task
 
 
@@ -240,11 +282,12 @@ def _lock_current_lease(c, lease):
               (lease.run_id, lease.task_name, lease.token))
     return c.fetchone() is not None
 
-
+# 结果写入mysql
 def finish_task(lease: TaskLease, result):
     with transaction() as c:
         if not _lock_current_lease(c, lease):
             return False
+        # 结果和完成状态在同一个事务中提交，异常由 transaction 统一回滚。
         c.execute("""UPDATE tasks SET state='done',result=%s,token=NULL,error_text=NULL
                      WHERE run_id=%s AND name=%s""", (encode(result),lease.run_id,lease.task_name))
     return True
@@ -269,8 +312,8 @@ def research_snapshot(run):
         titles = [row["title"] for row in c]
         if not titles:
             return None
-        c.execute("SELECT stage_id,label,uses_json FROM research_stages WHERE run_id=%s", (run,))
-        stages = {row["stage_id"]: (row["label"], json.loads(row["uses_json"])) for row in c}
+        c.execute("SELECT stage_id,label,uses_json,split_by FROM research_stages WHERE run_id=%s", (run,))
+        stages = {row["stage_id"]: (row["label"], json.loads(row["uses_json"]), row["split_by"]) for row in c}
         c.execute("""SELECT t.name,t.kind,t.state,t.worker,t.attempts,t.error_text,n.instrument_id,n.total_units,
                      n.selection_no,0 AS completed_units
                      FROM tasks t JOIN research_task_specs n USING(run_id,name) WHERE t.run_id=%s ORDER BY t.priority_no""",
@@ -286,11 +329,12 @@ def research_snapshot(run):
                          SELECT 1 FROM task_rejections j WHERE j.run_id=n.run_id AND j.name=n.name
                          AND j.host=h.host AND j.budget_mb>=h.memory_mb))""", (run,))
         no_capacity = {row["name"] for row in c}
-        c.execute("SELECT 1 FROM research_hosts WHERE seen>NOW(6)-INTERVAL 10 SECOND LIMIT 1")
-        hosts_online = bool(c.fetchone())
+        c.execute("""SELECT host,slots,memory_mb FROM research_hosts
+                     WHERE seen>NOW(6)-INTERVAL 10 SECOND ORDER BY host""")
+        hosts = list(c)
     for node in nodes:
-        node["stage_label"], node["uses"] = stages[node["kind"]]
+        node["stage_label"], node["uses"], node["split_by"] = stages[node["kind"]]
     return {
         "tasks": nodes, "edges": edges, "results": results, "strategies": titles,
-        "no_capacity": no_capacity, "hosts_online": hosts_online,
+        "no_capacity": no_capacity, "hosts_online": bool(hosts), "hosts": hosts,
     }

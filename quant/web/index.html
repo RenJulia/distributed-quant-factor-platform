@@ -154,6 +154,29 @@ dialog::backdrop{background:#14283d66}
  #token{width: min(55vw,210px)}
  .toolbar{gap:8px}
 }
+#machines{display:grid;gap:14px;margin:16px 0 20px}
+.machine{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.machine .row{padding:12px 14px;overflow-wrap:anywhere}
+.machine td:first-child{white-space:nowrap}
+.machine tr:last-child td{border:0}
+.machine progress{display:block;width:115px;margin:4px 0;height:6px}
+#execution-log th{position:sticky;top:0}
+#execution-log{margin:12px 0}
+#execution-log td{min-width:80px}
+#execution-log td:nth-child(2){min-width:130px}
+#execution-log tr[data-state=failed]{background:#fff0ed}
+#execution-log tr[data-state=running]{background:#eaf5ff}
+#execution-log tr[data-state=blocked]{background:#fff7e9}
+#execution-filters{margin-top:12px}
+.shards{display:grid;grid-template-columns:repeat(auto-fit,minmax(119px,1fr));gap:7px;margin:10px 0}
+.shards button{white-space:normal;font-size:13px;line-height:1.5;border:2px solid transparent;padding:7px 4px}
+.shards button[aria-pressed=true]{border-color:#176c5e}
+.node-detail.hint{padding:14px;color:var(--ink);border-top:1px solid var(--line)}
+.shard-info{background:#f4f7fa;padding:10px;border-radius:8px;line-height:1.8}
+#resume-dialog{width:min(760px,96vw)}
+#resume-files label{border-top:1px solid var(--line);padding:10px 0}
+#resume-files select,#resume-files input{font-size:14px;max-width:100%}
+#resume-error{color:#ab382b}
 </style>
 <main>
 <header>
@@ -397,6 +420,7 @@ STRATEGY = MeanReturn(PARAMETER_SCHEMA)</pre></details>
 </div>
 </div>
 <p class="stage-counts"></p>
+<p class="hint" style="padding:0 12px 10px">节点上的数字为成功任务数 / 总任务数。点击节点展开各分片，红色表示失败，橙色表示上游失败导致受阻。</p>
 <div class="graph-canvas" role="region"></div>
 <div class="node-detail hint scroll" aria-live="polite"></div>
 </article>
@@ -404,6 +428,30 @@ STRATEGY = MeanReturn(PARAMETER_SCHEMA)</pre></details>
 
 </section>
 
+<dialog id="resume-dialog">
+<div class="row"><h2>从故障处续算</h2><button id="resume-close">关闭</button></div>
+<p id="resume-scope"></p>
+<p>临时故障排除后可沿用原代码。公式有误时，请为受影响的策略选择修正版，或上传可信的 .py 文件。共享步骤要同步修正每个使用它的策略。</p>
+<div id="resume-files"></div>
+<p class="muted">使用原行情版本与已保存参数，创建新批次。保留可复用的成功分片，重新计算所有失败、受阻和受改动影响的任务。原批次保留。</p>
+<p id="resume-error" role="alert"></p>
+<button class="primary" id="resume-confirm">创建续算批次</button>
+</dialog>
+<section id="execution" hidden>
+<div class="row"><h2>执行机器与 Worker</h2><span id="execution-count" class="badge"></span></div>
+<div id="machines"></div>
+<div class="row"><h3>任务执行记录</h3><span class="muted" id="execution-total"></span></div>
+<div class="toolbar" id="execution-filters">
+<select id="execution-worker" aria-label="按机器或 Worker 筛选"></select>
+<select id="execution-state" aria-label="按任务状态筛选">
+<option value="">全部状态</option><option value="running">计算中</option><option value="done">已完成</option>
+<option value="failed">失败</option><option value="blocked">受阻</option><option value="retry">尝试多次</option>
+</select>
+<input id="execution-search" type="search" aria-label="搜索任务" placeholder="搜索阶段、任务编号或策略">
+</div>
+<div class="scroll" id="execution-log"></div>
+<p class="muted">每个任务显示最近一次分配，尝试次数含之前的执行。未领取的任务不计入 Worker 工作量。完整重试日志保存在执行机器上。</p>
+</section>
 </div></main>
 <script id="strategy-sample" type="text/plain">from quant.api import Portfolio
 
@@ -548,9 +596,12 @@ function render(data) {
     ' · 已生成 '+reports+' / '+data.strategies.length+' 份报告' +
     ' · '+finished+' / '+data.tasks.length+' 个任务已结束' +
     (failed ? '（'+done+' 个成功，'+failed+' 个失败，'+blocked+' 个受阻）' : '')
+  const reused = Object.values(data.execution || {}).filter(x=>x.reused).length
+  if (reused) el('status').textContent += ' · 复用 '+reused+' 个任务，本批需计算 '+(data.tasks.length-reused)+' 个'
   latestGraph = data
   if (!el('reports').hidden) renderGraph(data, currentRun)
   renderResearchResults(data)
+  renderExecution(data, currentRun, running)
 }
 
 function schedule() {
@@ -579,7 +630,7 @@ async function refresh(list, selected) {
       if (runs.some(r => r.id === previous)) select.value = previous
       else if (selected) {
         select.selectedIndex = -1
-        el('results').hidden = el('topology').hidden = true
+        el('results').hidden = el('topology').hidden = el('execution').hidden = true
         el('status').textContent = '找不到指定批次，请从列表选择其他批次。'
         el('meta').textContent = selected
         el('bar').value = 0
@@ -596,7 +647,7 @@ async function refresh(list, selected) {
       lastRanking = undefined
       renderGraph({}, '')
       el('groups').replaceChildren()
-      el('results').hidden = true
+      el('results').hidden = el('execution').hidden = true
       el('meta').textContent = currentRun ? '正在读取批次…' : '暂无批次'
       el('bar').value = 0
       el('status').textContent = ''

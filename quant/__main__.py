@@ -2,9 +2,11 @@ import argparse
 import json
 from pathlib import Path
 import threading
+import socket
 
+from .config import master_url, setting
 from .data import repository
-from .common.network import server
+from .common.logs import configure
 
 def bounded(low,high):
     def parse(s):
@@ -24,8 +26,8 @@ def main():
     s.add_argument("--directory", type=Path, default=Path("data"))
     s.add_argument("--manifest")
     s = commands.add_parser("launcher")
-    s.add_argument("--master",default="http://127.0.0.1:8767")
-    s.add_argument("--host")
+    s.add_argument("--master",default=master_url())
+    s.add_argument("--host", default=setting("CLIENT_HOST"))
     s = commands.add_parser("serve")
     s.add_argument("--host",default="127.0.0.1")
     s.add_argument("--port",type=int,default=8767)
@@ -34,7 +36,7 @@ def main():
     s = commands.add_parser("worker")
     s.add_argument("--research-host",required=True)
     s.add_argument("--slot",type=int,default=0,help=argparse.SUPPRESS)
-    s.add_argument("--master",default="http://127.0.0.1:8767")
+    s.add_argument("--master",default=master_url())
     s = commands.add_parser("show")
     s.add_argument("run")
     a = p.parse_args()
@@ -48,26 +50,40 @@ def main():
         symbols, rows = brazil.register(a.dataset, source)
         print(a.dataset, source, symbols, "个标的", rows, "条行情")
     elif a.cmd=="launcher":
+        configure("launcher", a.host or socket.gethostname())
         from .client.launcher import launch
         try:
             launch(a.master,threading.Event(),a.host)
         except KeyboardInterrupt:
             pass
     elif a.cmd=="serve":
-        with server(a.host,a.port,a.lease) as http:
-            print(f"Master 服务 http://{a.host}:{a.port}",flush=True)
-            if a.no_local_workers:
-                http.serve_forever()
-            else:
+        import uvicorn
+        from .common.network import create_app
+
+        log = configure("master")
+        config = uvicorn.Config(create_app(a.lease), host=a.host, port=a.port, log_config=None,
+                                access_log=False, proxy_headers=False)
+        # Bind once so the embedded Launcher also works with --port 0.
+        with config.bind_socket() as listener:
+            listener.listen(config.backlog)
+            port = listener.getsockname()[1]
+            log.info("服务启动 address=%s port=%s lease=%ss", a.host, port, a.lease)
+            print(f"Master 服务 http://{a.host}:{port}", flush=True)
+            if not a.no_local_workers:
+                configure("launcher", socket.gethostname())
                 from .client.launcher import start
-                host = "127.0.0.1" if a.host=="0.0.0.0" else a.host
-                stop, thread = start(f"http://{host}:{http.server_port}")
-                try:
-                    http.serve_forever()
-                finally:
+                host = "127.0.0.1" if a.host == "0.0.0.0" else a.host
+                stop, thread = start(f"http://{host}:{port}")
+            try:
+                uvicorn.Server(config).run(sockets=[listener])
+            except KeyboardInterrupt:
+                pass
+            finally:
+                if not a.no_local_workers:
                     stop.set()
                     thread.join()
     elif a.cmd=="worker":
+        configure(f"worker-{a.slot}", a.research_host)
         from .client.research_worker import work
         work(a.master,a.research_host,a.slot)
     elif a.cmd=="show":

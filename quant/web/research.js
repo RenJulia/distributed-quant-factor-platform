@@ -314,6 +314,7 @@ function renderGraph(data, run) {
     grid.append(panel)
     view = {panel,run,titles:data.strategies}
   }
+  view.execution = data.execution
   drawGraph(view,data.tasks,data.edges)
 }
 
@@ -452,7 +453,8 @@ function drawGraph(view,tasks,edges) {
   showNode(view)
 }
 
-function showNode({graph,panel,titles}) {
+function showNode(context) {
+  const {graph,panel,titles} = context
   const selected = graph.$('node:selected').first()
   const task = selected.length ? selected.data('task') : null
   graph.batch(() => {
@@ -471,6 +473,7 @@ function showNode({graph,panel,titles}) {
     const counts = new Map()
     for (const {state} of items) counts.set(stateLabel[state],(counts.get(stateLabel[state]) || 0)+1)
     detail.replaceChildren(summary,node('p',Array.from(counts,([label,n]) => label+' '+n+' 组').join(' · ')))
+    showShards(context,detail,items)
     detail.scrollTop = top
     return
   }
@@ -696,4 +699,208 @@ function bindFunctionLibrary(entries) {
   }
   search.oninput = filter
   filter()
+}
+
+// Group only the last assignment of each task. A retry can move between machines.
+function renderExecution(data, run, live) {
+  const panel = el('execution')
+  panel.hidden = !data.execution
+  if (panel.hidden) return
+  const workerFilter = el('execution-worker'), stateFilter = el('execution-state')
+  const search = el('execution-search'), log = el('execution-log')
+  if (panel.dataset.run !== run) {
+    panel.dataset.run = run
+    workerFilter.value = stateFilter.value = search.value = ''
+    log.scrollTop = 0
+  }
+  const hosts = new Map()
+  function machine(host) {
+    if (!hosts.has(host)) hosts.set(host,{workers:new Map(), done:0, total:0})
+    return hosts.get(host)
+  }
+  if (live) for (const h of data.hosts) machine(h.host).capacity = h
+  const records = data.tasks.map(task => {
+    const {host,slot,pid,attempts,reason} = data.execution[task.name]
+    const process = host ? 'Worker '+slot+' · PID '+pid : '—'
+    const id = host ? host+'/'+slot+'-'+pid : ''
+    if (host) {
+      const m = machine(host)
+      if (!m.workers.has(id)) m.workers.set(id,{process,slot,done:0,failed:0,active:[],total:0})
+      const w = m.workers.get(id)
+      m.total++
+      w.total++
+      if (task.state==='done') {w.done++; m.done++}
+      if (task.state==='failed') w.failed++
+      if (task.state==='running') w.active.push(task.stage_label+' · '+task.name)
+    }
+    const strategies = task.uses.map(i=>data.strategies[i]).join('、')
+    return {task,host,process,id,attempts,reason,strategies}
+  })
+  const options = [new Option('全部机器与 Worker','')]
+  const cards = []
+  let count = 0
+  for (const [host,m] of hosts) {
+    const card = node('div',''), head = node('div','')
+    card.className = 'machine'
+    head.className = 'row'
+    const capacity = m.capacity
+    const info = live ? (capacity ? '在线 · '+capacity.slots+' 个槽位 · 可用 '+capacity.memory_mb+' MiB' : '未收到近期资源上报') : '历史批次'
+    head.append(node('strong',host),node('span',info+'　已完成 '+m.done+' / '+m.total))
+    card.append(head)
+    options.push(new Option(host+' · 全部进程',host))
+    const rows = []
+    const workers = [...m.workers].sort((a,b)=>a[1].slot-b[1].slot)
+    for (const [id,w] of workers) {
+      count++
+      options.push(new Option(host+' · '+w.process,id))
+      const status = w.active.length ? '计算中' : live ? '本批次无在算任务' : '已结束'
+      rows.push([w.process,status,w.active.join('、') || '—',w.done+' / '+w.total,w.failed])
+    }
+    if (rows.length) {
+      const wrap = node('div','')
+      wrap.className = 'scroll'
+      const grid = table(['执行进程','本批次状态','当前任务','完成 / 分配','失败'],rows)
+      Array.from(grid.tBodies[0].rows).forEach((row,i)=>{
+        const bar = document.createElement('progress')
+        const {done,total} = workers[i][1]
+        bar.max = total
+        bar.value = done
+        bar.setAttribute('aria-label',rows[i][0]+' 完成任务')
+        row.cells[3].append(bar)
+      })
+      wrap.append(grid)
+      card.append(wrap)
+    }
+    cards.push(card)
+  }
+  el('execution-count').textContent = hosts.size+' 台机器 · '+count+' 个进程有任务记录'
+  el('machines').replaceChildren(...cards)
+  const selected = workerFilter.value
+  workerFilter.replaceChildren(...options)
+  if (options.some(o=>o.value===selected)) workerFilter.value = selected
+  function filter() {
+    const q = search.value.trim().toLowerCase(), state = stateFilter.value, target = workerFilter.value
+    const items = records.filter(({task,host,id,attempts,strategies})=>
+      (!target || target===host || target===id) &&
+      (!state || (state==='retry' ? attempts>1 : state===task.state)) &&
+      (!q || [task.name,task.stage_label,strategies].join(' ').toLowerCase().includes(q)))
+    el('execution-total').textContent = items.length+' / '+records.length+' 个任务'
+    const grid = table(['任务编号','计算阶段','机器','执行进程','状态','尝试次数','说明'],
+      items.map(({task,host,process,attempts,reason})=>
+        [task.name,task.stage_label,host || '—',process,stateLabel[task.state],attempts,reason || '—']))
+    Array.from(grid.tBodies[0].rows).forEach((row,i)=>row.dataset.state=items[i].task.state)
+    const top = log.scrollTop
+    log.replaceChildren(items.length ? grid : node('p','没有符合条件的任务'))
+    log.scrollTop = top
+  }
+  workerFilter.onchange = stateFilter.onchange = search.oninput = ()=>{log.scrollTop=0;filter()}
+  filter()
+}
+
+function showShards(context, detail, items) {
+  const grid = node('div',''), info = node('div','')
+  grid.className = 'shards'
+  info.className = 'shard-info'
+  const split = items[0].split_by
+  const label = split==='date' ? '日期段' : split==='partition' ? '股票分区' : '整体计算'
+  const done = items.filter(t=>t.state==='done').length
+  detail.append(node('p',label+' · '+(context.preview ? '计划执行 '+items.length :
+    '已成功 '+done+' / '+items.length)+' 个任务。点击下方小节点查看详情。'),grid,info)
+  function select(t) {
+    context.shard = t.name
+    for (const button of grid.children) button.setAttribute('aria-pressed',button.dataset.name===t.name)
+    const ex = context.execution?.[t.name]
+    info.replaceChildren(node('strong',t.name+' · '+(t.shard || label)+' · '+stateLabel[t.state]))
+    if (!ex) return
+    const assigned = ex.host ? ex.host+' / Worker '+ex.slot+' · PID '+ex.pid : '未分配'
+    info.append(node('p',assigned+' · 尝试 '+ex.attempts+' 次'+(ex.reason ? ' · '+ex.reason : '')))
+    if (t.state==='blocked') {
+      const causes = context.graph.getElementById(t.kind).predecessors('node')
+        .filter(n=>n.data('task').state==='failed')
+      for (const cause of causes) {
+        const link = node('button','查看上游失败 · '+cause.data('task').stage_label)
+        link.onclick=()=>{context.graph.$(':selected').unselect(); cause.select()}
+        info.append(link)
+      }
+    }
+    if (t.state==='failed') {
+      const resume = node('button',running ? '等待本批结束后续算' : '查看修正选项并续算')
+      resume.className='primary'
+      resume.disabled=running
+      resume.onclick=()=>openResume(context.run)
+      info.append(resume)
+    }
+  }
+  for (const t of items) {
+    const name = split==='partition' ? '股票分区 '+t.shard.replace('stock-','') :
+      split==='date' ? t.shard.replace('..',' 至 ') : label
+    const btn=node('button',name+' · '+stateLabel[t.state])
+    btn.dataset.name=t.name
+    btn.style.backgroundColor=stateColor[t.state]
+    btn.onclick=()=>select(t)
+    grid.append(btn)
+  }
+  select(items.find(t=>t.name===context.shard) || items.find(t=>t.state==='failed') || items[0])
+}
+
+async function openResume(run) {
+  const dialog=el('resume-dialog'), files=el('resume-files'), confirm=el('resume-confirm')
+  const data=latestGraph
+  const failed=data.tasks.filter(t=>t.state==='failed')
+  const affected=[...new Set(failed.flatMap(t=>t.uses))].sort((a,b)=>a-b)
+  el('resume-scope').textContent='原批次 '+run.slice(0,8)+' · '+failed.length+' 个失败任务 · '+
+    data.tasks.filter(t=>t.state==='blocked').length+' 个受阻任务'
+  el('resume-error').textContent=''
+  files.replaceChildren()
+  confirm.disabled=true
+  dialog.showModal()
+  el('resume-close').onclick=()=>dialog.close()
+  const inputs=affected.map(i=>{
+    const group=node('label',(i+1)+' · '+data.strategies[i])
+    const row=node('div',''), select=node('select',''), file=node('input','')
+    row.className='toolbar'
+    select.add(new Option('沿用原代码',''))
+    file.type='file'
+    file.accept='.py'
+    file.onchange=()=>{if (file.files.length) select.value=''}
+    select.onchange=()=>{file.value=''}
+    row.append(select,file)
+    group.append(row)
+    files.append(group)
+    return {i,select,file}
+  })
+  let examples=[]
+  try {
+    examples=(await Promise.all([get('/independent-examples'),get('/stock-examples')])).flat()
+    for (const {select} of inputs) examples.forEach(([name],index)=>select.add(new Option(name,index)))
+  } catch {
+    el('resume-error').textContent='示例未加载，可手动上传修正文件。'
+  }
+  confirm.disabled=false
+  confirm.onclick=async()=>{
+    confirm.disabled=true
+    el('resume-close').disabled=true
+    dialog.oncancel=e=>e.preventDefault()
+    try {
+      const replacements={}
+      for (const {i,select,file} of inputs) {
+        if (file.files.length) {
+          const src=file.files[0]
+          if (!/\.py$/i.test(src.name) || src.size>256*1024) throw Error('请上传 256 KiB 以内的 .py 文件')
+          replacements[i]=await src.text()
+        } else if (select.value!=='') replacements[i]=examples[Number(select.value)][1]
+      }
+      const answer=await get('/research/resume',{run,replacements})
+      dialog.close()
+      if(document.fullscreenElement) await document.exitFullscreen()
+      history.replaceState(null,'','#run='+answer.run)
+      await refresh(true,answer.run)
+      el('reports').scrollIntoView()
+    } catch (error) {
+      el('resume-error').textContent=error.message
+    } finally {
+      dialog.oncancel=null
+      confirm.disabled=el('resume-close').disabled=false
+    }
+  }
 }

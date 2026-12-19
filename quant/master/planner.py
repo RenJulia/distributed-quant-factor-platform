@@ -9,7 +9,7 @@ from ..common.tasks import TaskSpec
 from ..common.workflow import Workflow
 
 # 输入selections（策略源码，参数），股票分区，交易日历，行情版本
-def build(selections, blocks, days, dataset_version):
+def build(selections, blocks, days, dataset_version, *, prepared_indices=()):
     if not days:
         raise ValueError("股票行情为空")
     ranges = date_ranges(days)
@@ -30,7 +30,7 @@ def build(selections, blocks, days, dataset_version):
             if missing:
                 raise ValueError("当前行情缺少字段：" + "、".join(sorted(missing)))
         # 调用策略对象内置的 prepare 函数，获取策略参数
-        prepared = impl.prepare(params)
+        prepared = params if ix in prepared_indices else impl.prepare(params)
         if not isinstance(prepared, dict):
             raise ValueError("prepare 须返回参数字典")
         title = str(getattr(impl, "title", "Python 策略"))[:100]
@@ -90,3 +90,29 @@ def _expand(stages, partitions, nodes, deps):
                 else:
                     incoming.extend(expanded[parent].values())
             deps[name] = tuple(incoming)
+
+def reusable(previous, done, plan, nodes, graph):
+    """Reuse only identical successful shards whose entire input chain is reusable."""
+    from ..data.storage import path_for
+    if previous["dataset_version"] != plan["dataset_version"] or previous["dates"] != plan["dates"]:
+        return {}
+    keep = {}
+    for name in graph.order:
+        if name not in done or not all(parent in keep for parent in graph.dependencies[name]):
+            continue
+        kind, partition, result = done[name]
+        spec = nodes[name]
+        if (kind, partition) != (spec.kind, spec.instrument_id):
+            continue
+        old, new = previous["stages"][kind], plan["stages"][kind]
+        if any(old.get(k) != new.get(k) for k in ("method","by","inputs","public","version","options","owner")):
+            continue
+        if "public" not in new:
+            ix = new["owner"]
+            selection = plan["selections"][ix]
+            if any(previous["selections"][ix][k] != selection[k] for k in ("source","params")):
+                continue
+        if isinstance(result, dict) and "parquet" in result and not path_for(result["parquet"]).is_file():
+            continue
+        keep[name] = result
+    return keep

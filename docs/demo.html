@@ -2,14 +2,39 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>分布式策略计算 · 四个实测场景</title>
+<title>分布式策略计算 · 平台架构与四个实测场景</title>
 <style>
 *{box-sizing:border-box}body{margin:0 auto;padding:3vh 4vw;color:#16304a;background:#f3f7f8;font:clamp(15px,1.35vw,24px)/1.55 system-ui,sans-serif;max-width:1850px}
-header,nav,.heading{display:flex;align-items:center;justify-content:space-between;gap:.7em;flex-wrap:wrap}header{border-bottom:1px solid #cedcde;padding-bottom:.8em}strong,a,b{color:#006c60}a{text-underline-offset:4px}button{cursor:pointer;background:white;border:1px solid #cbdddf;border-radius:8px;color:inherit;padding:.45em .9em;font:inherit;font-size:.88em}button[aria-current=true]{color:white;background:#086c62;border-color:#086c62}h1{font-size:1.85em;letter-spacing:-.03em;line-height:1.25;margin:.8em 0 .55em}h2{font-size:1.25em;margin:0}p{margin:.55em 0}small,footer{font-size:.82em;color:#4b6276}table{border-spacing:0;width:100%;background:white;border-radius:14px;overflow:hidden;text-align:left}td,th{padding:.48em 1em;border-bottom:1px solid #e5edef}th{font-weight:500;color:#52697a;background:#e6eef1}tbody tr:last-child td{border:0}td:first-child{font-weight:650}td button{color:#006c60}code{font: .87em ui-monospace,monospace}footer{margin:1em 0}.split{display:grid;grid-template-columns:1.55fr 1fr;gap:2vw;align-items:center}img{display:block;border-radius:12px;width:100%;max-height:68vh;object-fit:contain;cursor:zoom-in}aside{background:white;padding:1.3em;border-radius:14px}aside p{margin:.72em 0}section:first-child aside{padding:.8em 1.2em}section:first-child aside p{margin:.4em 0}.kpi{font-size:1.45em;font-weight:700;color:#006c60}.bar{display:flex;gap:.7em;align-items:center;font-size:.9em;margin:.35em 0}.bar i{height:.6em;background:#198c80;border-radius:6px}.bar b{margin-left:auto}#strategies td{padding:.53em .8em}#strategies{font-size:.92em}dialog{max-width:96vw;border:0;border-radius:12px;padding:0}dialog img{max-height:94vh;cursor:zoom-out}dialog::backdrop{background:#102638bb}.scroll{overflow:auto}a[role=button]{display:inline-block;padding:.5em .8em;border-radius:7px;background:#006c60;color:white;text-decoration:none}aside code{display:block;overflow-wrap:anywhere;margin:.8em 0} @media(max-width:850px){.split{grid-template-columns:1fr}table{min-width:770px}nav{gap:5px}}
+header,nav,.heading{display:flex;align-items:center;justify-content:space-between;gap:.7em;flex-wrap:wrap}header{border-bottom:1px solid #cedcde;padding-bottom:.8em}strong,a,b{color:#006c60}a{text-underline-offset:4px}button{cursor:pointer;background:white;border:1px solid #cbdddf;border-radius:8px;color:inherit;padding:.45em .9em;font:inherit;font-size:.88em}button[aria-current=true]{color:white;background:#086c62;border-color:#086c62}h1{font-size:1.85em;letter-spacing:-.03em;line-height:1.25;margin:.8em 0 .55em}h2{font-size:1.25em;margin:0}p{margin:.55em 0}small,footer{font-size:.82em;color:#4b6276}table{border-spacing:0;width:100%;background:white;border-radius:14px;overflow:hidden;text-align:left}td,th{padding:.48em 1em;border-bottom:1px solid #e5edef}th{font-weight:500;color:#52697a;background:#e6eef1}tbody tr:last-child td{border:0}td:first-child{font-weight:650}td button{color:#006c60}code{font: .87em ui-monospace,monospace}footer{margin:1em 0}.split{display:grid;grid-template-columns:1.55fr 1fr;gap:2vw;align-items:center}img{display:block;border-radius:12px;width:100%;max-height:68vh;object-fit:contain;cursor:zoom-in}aside{background:white;padding:1.3em;border-radius:14px}aside p{margin:.72em 0}#overview aside{padding:.8em 1.2em}#overview aside p{margin:.4em 0}.kpi{font-size:1.45em;font-weight:700;color:#006c60}.bar{display:flex;gap:.7em;align-items:center;font-size:.9em;margin:.35em 0}.bar i{height:.6em;background:#198c80;border-radius:6px}.bar b{margin-left:auto}#strategies td{padding:.53em .8em}#strategies{font-size:.92em}dialog{max-width:96vw;border:0;border-radius:12px;padding:0}dialog img{max-height:94vh;cursor:zoom-out}dialog::backdrop{background:#102638bb}.scroll{overflow:auto}a[role=button]{display:inline-block;padding:.5em .8em;border-radius:7px;background:#006c60;color:white;text-decoration:none}aside code{display:block;overflow-wrap:anywhere;margin:.8em 0} @media(max-width:850px){.split{grid-template-columns:1fr}table{min-width:770px}nav{gap:5px}}
+#architecture .layout{display:grid;grid-template-columns:2.45fr 1fr;align-items:center;gap:1.3em}
+#architecture figure{position:relative;margin:0;outline:1px solid #dce6e9;border-radius:12px}
+#architecture img{max-height:none}
+#architecture figure::after{content:"";position:absolute;pointer-events:none;inset:var(--focus,0);border:3px solid #008674;border-radius:10px;opacity:0}
+#architecture .layout:has(button[aria-pressed=true]) figure::after{opacity:1}
+#steps{display:grid;gap:.48em}
+#steps button{text-align:left;line-height:1.45;padding:.6em .85em}
+#steps b{display:block;font-size:1.12em;margin-bottom:.12em}
+#steps button:is(:hover,:focus-visible,[aria-pressed=true]){background:#e1f5ef;border-color:#008674}
+@media(max-width:1000px){#architecture .layout{grid-template-columns:1fr}#steps{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}}
+nav{gap:.45em}nav button{padding:.45em .65em}
 </style>
 <header><strong>策略计算平台　/　实测演示</strong><nav></nav></header>
 <main>
-<section>
+<section id="architecture">
+<h1>平台架构　从上传策略到生成报告</h1>
+<div class="layout">
+<figure><img src="platform-architecture.png" alt="研究员在工作台上传策略，Master 建图调度，Client 领取任务，双方读写共享存储，工作台通过 Master 查询报告"></figure>
+<div id="steps" aria-label="按计算流程定位架构图">
+<button data-focus="17% 75% 35% 3%"><b>01　研究员上传策略</b>选择行情，上传 Python 文件。网页读取参数表单，提交源码和参数。</button>
+<button data-focus="17% 34.5% 35% 34.5%"><b>02　Master 构建依赖图</b>prepare 校验参数，workflow 声明依赖。合并公共步骤，再按股票或日期拆分任务。</button>
+<button data-focus="17% 3% 35% 75.3%"><b>03　Worker 并行计算</b>Launcher 管理进程。空闲 Worker 领取上游已完成的任务，执行时定期续租。</button>
+<button data-focus="73% 3% 6% 31%"><b>04　共享存储保存结果</b>MySQL 记录任务状态、依赖和报告。共享 Parquet 保存行情和中间表。</button>
+<button data-focus="49.5% 75% 35% 3%"><b>05　研究员查看报告</b>末端任务汇总结果。工作台按批次号查询进度、成功报告和失败位置。</button>
+</div>
+</div>
+<footer>点击右侧步骤定位到图中对应模块，点击架构图放大。预览只返回依赖图，正式提交才创建批次并调度计算。</footer>
+</section>
+<section id="overview" hidden>
 <h1>从三份独立策略，到八份策略的故障隔离</h1>
 <div class="scroll"><table><thead><tr><th>演示场景</th><th>策略与行情</th><th>已保存的结果</th><th>批次前缀</th><th>查看快照</th></tr></thead><tbody id="runs"></tbody></table></div>
 <footer>四组均为本机历史批次。点击「查看快照」或用键盘 ← → 翻页。快照离线可看，点击批次前缀可进入本机工作台，连接后自动定位到这批结果。</footer>
@@ -46,16 +71,37 @@ const runs=[
 '红色为直接失败。成交额放大的回测主动抛错，低风险和多因子的共享贝塔窗口设为 −1，10 个分区计算失败。','<b>11 个任务各尝试 3 次</b><p>橙色的 45 个下游任务没有执行。低下行风险、上涨频率、动量、反转和 Qlib TopK 都成功。</p><a href="failure-demo.png" target="_blank">查看报告与错误提示截图 ↗</a>']
 ]
 const nav=document.querySelector('nav'),main=document.querySelector('main'),dialog=document.querySelector('dialog')
+const figure=document.querySelector('#architecture figure')
+const steps=document.querySelectorAll('#steps button')
+for(const button of steps){
+  button.setAttribute('aria-pressed','false')
+  button.onclick=()=>{
+    const select=button.getAttribute('aria-pressed')==='false'
+    for(const step of steps) step.setAttribute('aria-pressed',step===button && select)
+    figure.style.setProperty('--focus',button.dataset.focus)
+  }
+}
+const firstScenario=main.children.length
 runs.forEach(([name,market,result,id,title,kpi,desc,note],i)=>{
  const url='http://127.0.0.1:8767/#run='+id
- document.querySelector('#runs').insertAdjacentHTML('beforeend',`<tr><td>0${i+1}　${name}</td><td>${market}</td><td>${result}</td><td><a href="${url}" target="_blank"><code>${id.slice(0,8)} ↗</code></a></td><td><button onclick="show(${i+2})">查看快照 →</button></td></tr>`)
+ document.querySelector('#runs').insertAdjacentHTML('beforeend',`<tr><td>0${i+1}　${name}</td><td>${market}</td><td>${result}</td><td><a href="${url}" target="_blank"><code>${id.slice(0,8)} ↗</code></a></td><td><button onclick="show(${i+firstScenario})">查看快照 →</button></td></tr>`)
  main.insertAdjacentHTML('beforeend',`<section hidden><h1>0${i+1}　${title}</h1><div class="split"><img src="scenario-${i+1}.png" alt="${name}依赖图，点击放大"><aside><small>${market}</small><div class="kpi">${kpi}</div><p>${desc}</p>${note}<code>${id}</code><a role="button" href="${url}" target="_blank">打开历史批次 ↗</a></aside></div><footer>点击图像放大 · ← → 切换场景 · 固定股票池仅用于计算演示，历史成分存在偏差。</footer></section>`)
 })
+main.insertAdjacentHTML('beforeend',`<section hidden>
+<h1>故障续算　从 5 份报告恢复到 8 份</h1>
+<div class="split"><img src="recovery.png" alt="为三份策略选择修正版的实际续算界面">
+<aside><small>沪深 300 · 单机模拟两个执行节点</small>
+<div class="kpi">复用 211 个 · 重算 66 个</div>
+<p>打开<a href="http://127.0.0.1:8767/#run=6d9fd32c5714452c809aded5934e0710" target="_blank">原故障批次</a>，点击橙色低风险报告，追溯到红色贝塔节点。查看分片后，按左图替换三份代码。</p>
+<p>11 个失败任务、45 个受阻任务，加上更换代码后需重做的 10 个备数分片。原批次保持不变。</p>
+<p>本机节点执行 38 个任务，模拟节点 B 执行 28 个。8 份报告与正常对照组逐项一致。</p>
+<a role="button" href="http://127.0.0.1:8767/#run=22f326bd55c9456391003f820a9ee678" target="_blank">打开续算批次 ↗</a></aside></div>
+<footer>现场可直接展示历史记录。两组 Launcher 共享一台电脑，结果用于验证调度和恢复流程。</footer></section>`)
 let current=0
 function show(i){current=i;Array.from(main.children).forEach((s,j)=>{s.hidden=j!==i;nav.children[j].setAttribute('aria-current',i===j)});scrollTo(0,0)}
-;['批次总览','策略逻辑',...runs.map(r=>r[0])].forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>show(i);nav.append(b)})
-document.onkeydown=e=>{if(dialog.open)return;if(e.key==='ArrowRight') show(Math.min(current+1,5));if(e.key==='ArrowLeft') show(Math.max(0,current-1))}
-document.querySelectorAll('main img').forEach(img=>img.onclick=()=>{dialog.firstChild.src=img.src;dialog.showModal()})
+;['平台架构','批次总览','策略逻辑',...runs.map(r=>r[0]),'故障续算'].forEach((name,i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>show(i);nav.append(b)})
+document.onkeydown=e=>{if(dialog.open)return;if(e.key==='ArrowRight') show(Math.min(current+1,main.children.length-1));if(e.key==='ArrowLeft') show(Math.max(0,current-1))}
+document.querySelectorAll('main img').forEach(img=>img.onclick=()=>{dialog.firstChild.alt=img.alt;dialog.firstChild.src=img.src;dialog.showModal()})
 dialog.onclick=()=>dialog.close()
 show(0)
 </script>

@@ -11,8 +11,9 @@ from urllib.error import URLError
 import psutil
 
 from ..config import setting
-from ..common.network import request
+from ..common.http_client import request
 
+log = logging.getLogger(__name__)
 MIB = 1024 * 1024
 
 # 返回扣除预留量后的可用内存
@@ -34,11 +35,13 @@ def launch(url, stop, host=None):
     cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
     # 默认最多启动 8 个进程。如果用户手动配置了 worker 数，则使用用户设置的
     maximum = max(0, min(int(setting("WORKER_CAPACITY", min(8, cpus))), 128))
+    log.info("启动 host=%s capacity=%s", host, maximum)
     children = {}
     try:
         while not stop.is_set():
             for slot, child in list(children.items()):
                 if child.poll() is not None:
+                    log.warning("进程退出 slot=%s pid=%s code=%s", slot, child.pid, child.returncode)
                     del children[slot]
             memory = available_mb()
             slots = maximum if memory > 0 else 0
@@ -51,10 +54,12 @@ def launch(url, stop, host=None):
                                 sys.executable, "-m", "quant", "worker", "--master", url,
                                 "--research-host", host, "--slot", str(slot),
                             ])
+                            log.info("启动 Worker slot=%s pid=%s available_mb=%s", slot, children[slot].pid, memory)
             except (URLError, OSError):
-                logging.warning("Worker 启动器暂时无法连接 Master")
+                log.exception("上报资源或启动 Worker 失败 host=%s", host)
             stop.wait(1)
     finally:
+        log.info("停止 host=%s workers=%s", host, len(children))
         for child in children.values():
             if child.poll() is None:
                 child.terminate()

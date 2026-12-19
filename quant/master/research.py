@@ -1,4 +1,5 @@
 """Build research runs and coordinate scheduling and status views."""
+import logging
 from uuid import uuid4
 
 from ..data import repository as repo
@@ -24,7 +25,7 @@ def preview(dataset, selections):
         stage = plan["stages"][spec.kind]
         tasks.append(dict(name=name, kind=spec.kind, stage_label=stage["label"],
                           uses=stage["uses"], selection_no=spec.selection_no,
-                          instrument_id=spec.instrument_id, state="preview"))
+                          instrument_id=spec.instrument_id, split_by=stage["by"], state="preview"))
     return dict(strategies=[s["title"] for s in plan["selections"]], tasks=tasks,
                 edges=[dict(parent=a, child=b) for a, b in graph.edges])
 
@@ -34,7 +35,26 @@ def submit(dataset, selections):
     run = uuid4().hex
     # 写入表
     repo.create_research_run(run, dataset, definitions, nodes, graph.order, graph.edges)
+    logging.info("创建批次 run=%s dataset=%s strategies=%d tasks=%d", run, dataset, len(selections), len(nodes))
     return run
+
+
+def resume(run, replacements):
+    from ..data.storage import stock_layout
+    dataset, previous, done = repo.recovery_inputs(run)
+    selections = list(previous["selections"])
+    if not isinstance(replacements, dict) or replacements.keys() - {str(i) for i in range(len(selections))}:
+        raise ValueError("修正文件与策略序号不匹配")
+    for index, source in replacements.items():
+        selections[int(index)] = dict(selections[int(index)], source=source)
+    version, blocks, calendar = stock_layout(previous["dataset_version"])
+    unchanged = {i for i in range(len(selections)) if str(i) not in replacements}
+    plan, nodes, graph = planner.build(selections, blocks, calendar, version, prepared_indices=unchanged)
+    reused = planner.reusable(previous, done, plan, nodes, graph)
+    new = uuid4().hex
+    repo.create_research_run(new, dataset, plan, nodes, graph.order, graph.edges, reused=reused)
+    logging.info("续算 source_run=%s run=%s reused=%d total=%d", run, new, len(reused), len(nodes))
+    return dict(run=new, reused=len(reused), pending=len(nodes)-len(reused))
 
 
 def register(host, slots, memory):
@@ -72,6 +92,7 @@ def claim(host, worker, slot, memory, lease):
         #领取任务
         task = repo.claim_task(run, host, worker, admitted, lease, token)
         if task is not None:
+            logging.info("分配任务 run=%s task=%s worker=%s attempt=%s", run, task["name"], worker, task["attempts"])
             return dict(task, status="work", run=run, token=token, lease=lease, admitted_mb=admitted)
     return {"status":"wait"}
 
@@ -90,4 +111,4 @@ def detail(run):
                              else "memory" if node["name"] in no_capacity else "ready")
         elif node["state"] == "done":
             node["completed_units"] = node["total_units"]
-    return {key: snapshot[key] for key in ("tasks", "edges", "results", "strategies")}
+    return {key: snapshot[key] for key in ("tasks", "edges", "results", "strategies", "hosts")}

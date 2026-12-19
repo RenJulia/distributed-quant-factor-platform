@@ -21,7 +21,7 @@ flowchart TB
 
     subgraph MASTER["Master 主控端"]
         direction TB
-        NETWORK["network.py<br/>HTTP 通信入口"]
+        NETWORK["network.py<br/>FastAPI 路由"]
         RESEARCH["research.py<br/>批次管理与任务调度"]
         PLANNER["planner.py<br/>策略合并、计算复用、任务拆分"]
         LOADER["strategy_loader.py<br/>加载策略"]
@@ -112,7 +112,7 @@ flowchart TB
 
 ## 模块职责
 
-架构图按运行角色分组，源码按职责分包。`quant/master/` 负责规划和调度，`quant/client/` 负责本机进程和任务执行。`quant/common/` 存放两端共用的通信、任务对象和策略接口。图中的 `network.py` 由 Master 处理 HTTP 请求，Launcher 和 Worker 使用同一模块的 `request()` 发起请求。
+架构图按运行角色分组，源码按职责分包。`quant/master/` 负责规划和调度，`quant/client/` 负责本机进程和任务执行。`quant/common/` 存放两端共用的通信、任务对象和策略接口。图中的 `network.py` 由 Master 处理 HTTP 请求，Launcher 和 Worker 使用 `http_client.py` 中的 `request()` 发起请求。
 
 [命令入口](quant/__main__.py) 保持在包根目录。策略通过 `from quant.api import combine` 引用[流程模块](quant/common/workflow.py)中的多输入接口。
 
@@ -120,7 +120,7 @@ flowchart TB
 |---|---|---|
 | 研究工作台 | [index.html](quant/web/index.html)、[research.js](quant/web/research.js) | 读取策略文件，生成参数表单，提交批次，按阶段展示 DAG、分片进度和报告 |
 | 研究员视图 | [presentation.py](quant/web/presentation.py)、[catalog.py](factors/catalog.py) | 生成算子说明与调用示例，筛选浏览器可见的进度、错误和报告字段。完整诊断由命令行 show 查询 |
-| HTTP 通信 | [network.py](quant/common/network.py) | 接收请求、校验令牌、调用相应的后端函数，并提供 Launcher 和 Worker 使用的请求函数 |
+| HTTP 通信 | [network.py](quant/common/network.py)、[http_client.py](quant/common/http_client.py) | Uvicorn 监听端口，FastAPI 匹配接口、校验请求并调用后端函数。Launcher 和 Worker 通过 request 发起请求 |
 | 批次管理与调度 | [research.py](quant/master/research.py) | 创建批次，登记机器容量，统计可领取任务，处理领取请求，区分节点等待原因 |
 | 策略加载 | [strategy_loader.py](quant/common/strategy_loader.py) | 加载可信 Python 源码，检查 `STRATEGY` 是否提供 `prepare` 和 `workflow` |
 | 计算流程 | [workflow.py](quant/common/workflow.py) | Master 通过 `Workflow.build` 记录阶段和输入依赖，Worker 通过 `run_stage` 组装数据并执行一个阶段的任务 |
@@ -142,9 +142,10 @@ flowchart TB
 
 | 发起方 | HTTP 接口 | 发送内容 | Master 返回 |
 |---|---|---|---|
-| 工作台 | `GET /datasets`、`GET /stock-examples` | 查询数据集或示例策略 | 可选数据版本或示例文件名和源码 |
+| 工作台 | `GET /datasets`、`GET /stock-examples`、`GET /independent-examples` | 查询数据集或示例策略 | 可选数据版本或示例文件名和源码 |
 | 工作台 | `POST /research/preview` | 数据集与策略配置 | 返回阶段、任务与依赖供预览，不创建批次 |
 | 工作台 | `POST /runs` | 数据集编号 `dataset` 和 1 至 8 组 `strategies`，每组含 `source` 与可选的 `params` | 新批次编号 `run` |
+| 工作台 | `POST /research/resume` | 原批次编号和可选的策略替换表 | 新批次编号、复用和待计算任务数 |
 | 工作台 | `GET /runs` | 查询近期批次 | 最近 50 个批次以内的列表 |
 | 工作台 | `GET /runs/{run}` | 批次编号 | 任务 `tasks`、依赖 `edges`、策略名称 `strategies` 和报告 `results`，报告键从 `s1/report` 起按提交顺序编号 |
 | Launcher | `POST /research/hosts` | 机器名、进程容量、可用内存 | 运行中与就绪任务总数 `demand`、可领取任务数 `ready` |
@@ -189,6 +190,12 @@ Worker 之间通过共享存储交接结果。例如，Worker 1 清洗完一个�
 导入时，`storage.publish_manifest()` 从股票分区提取交易日并写入清单。Master 提交批次时通过 `storage.stock_layout()` 取得清单版本、按列表顺序生成的 `stock-1` 等分区映射及日历。`planner.build()` 用这些信息展开任务，只把日期分段和版本引用随策略计划保存。Worker 只有在阶段输入包含原始行情 `bars` 时才读取该版本的清单，使用同一顺序定位分区，用日历生成 `_previous_session`。
 
 旧清单缺少 `calendar` 时，Master 生成新的带日历清单，原文件保持不变。此时新批次的 `dataset_version` 与 `datasets.source` 可能不同，Worker 以批次引用为准。Worker 只读取当前阶段、直接上游的分片方式及结果，执行私有方法时才读取该配置的源码和参数。
+
+### 数据库故障和策略失败如何区分
+
+- [事务入口](quant/data/repository.py) 关闭自动提交。执行或提交异常时尝试回滚，清理连接后保留原始异常。若提交回执丢失，下一次写入会再次检查租约，已经完成的任务不能被旧凭证覆盖。
+- [Worker](quant/client/research_worker.py) 对读取输入、提交结果、退回任务分别处理临时数据库错误。每次操作最多尝试 3 次，重试前分别等待 1 秒和 2 秒。提交重试复用原结果。日志记录主机、进程、批次、任务、操作、错误类型、错误码和尝试次数。
+- 数据库重试耗尽或出现权限等不可重试错误时，Worker 通过 `/error` 上报 `category=database`。Master 仅在租约仍有效时标记失败并撤销本次领取计数。策略计算异常沿用最多 3 次任务尝试。若 Master 也无法记录错误，仍由原有租约超时机制处理，超时会计入任务尝试。
 
 ## 五个示例策略
 

@@ -1,8 +1,8 @@
 # 股票因子计算工作台
 
-研究员选一个行情版本、添加 1 至 8 份 Python 策略配置，点击「开始计算」。同批策略共用一张 DAG，双边框标记共享阶段。点击报告节点高亮全部上游，点击阶段查看进度，使用命令行 show 查看 Worker 详情。图上减少的任务数按各策略单独建图之和计算，耗时还受机器与存储影响。
+研究员选一个行情版本、添加 1 至 8 份 Python 策略配置，点击「开始计算」。同批策略共用一张 DAG，双边框标记共享阶段。点击报告节点高亮全部上游，点击阶段查看进度，在图下方查看机器和 Worker 的任务分配。图上减少的任务数按各策略单独建图之和计算，耗时还受机器与存储影响。
 
-[四个场景与历史批次演示](docs/demo.html) · [从上传到报告的流程图与策略接口](docs/strategy-walkthrough.md) · [逐函数输入输出](docs/functions.md) · [Topk-Dropout 试跑与复现](docs/strategy-walkthrough.md#demo)
+[分片、故障续算、双节点部署与 FastAPI](docs/recovery.md) · [四个场景与历史批次演示](docs/demo.html) · [从上传到报告的流程图与策略接口](docs/strategy-walkthrough.md) · [逐函数输入输出](docs/functions.md) · [Topk-Dropout 试跑与复现](docs/strategy-walkthrough.md#demo)
 
 ## 代码目录
 
@@ -17,6 +17,10 @@
 | [factors/](factors/) 与 [examples/](examples/) | 公共算子、组合计算模板和示例策略 |
 
 [命令入口](quant/__main__.py) 与配置仍在 `quant/` 下。策略需要合并多个输入时使用 `from quant.api import combine`。项目根目录的 `data/` 存放本地行情和计算结果，与存放读写代码的 `quant/data/` 分开。
+
+## 给现有 Master 新增一台 Client
+
+新电脑安装相同版本代码和依赖，挂载主机的 `data/shared` 后，双击 [start-client.command](start-client.command)（Mac）或 [start-client.cmd](start-client.cmd)（Windows）。首次运行会生成 `client.env` 并退出。按[双机部署指南](docs/recovery.md#换成真正的两台电脑)填写凭证、地址和共享路径，保存后再次双击即可。Linux 可运行 `sh start-client.command`。无需在新电脑上建库或导入行情。
 
 ## 本机启动
 
@@ -40,7 +44,23 @@ POLARS_MAX_THREADS=1 QUANT_WORKER_CAPACITY=3 python -m quant serve
 
 已导入的版本跳过前两步。数据库使用 Compose 项目 quant-stocks，默认本机端口 33317，和旧库分离。已有共享目录可用 `python -m quant brazil 新编号 --manifest parquet:清单哈希` 注册，不覆盖已有编号。
 
+启动后可查看 [FastAPI 交互文档](http://127.0.0.1:8767/docs) 和 [OpenAPI 接口定义](http://127.0.0.1:8767/openapi.json)。
+
 打开 [工作台](http://127.0.0.1:8767/)，输入本机 .env 中的 QUANT_TOKEN，连接 Master，选择已登记的行情，点击「载入示例策略」并提交。也可以多选 examples 目录里的文件。所有进程须安装同版代码，使用同一 MySQL、令牌与共享读写目录（默认 data/shared，可设置 QUANT_DATA_ROOT）。异机部署时配置对应数据库地址、网络访问和文件挂载，运行 `python -m quant launcher --master http://主机:8767 --host 机器名`。仅向可信内网及可信研究员开放，上传源码会在 Master 和 Worker 执行。
+
+## 执行记录与日志
+
+在「进度与报告」选择批次，向下滚动到全局依赖图下方。「执行机器与 Worker」按机器和进程汇总当前任务、成功数和失败数。批次运行时可看到最近 10 秒内上报的机器容量和可用内存，槽位表示容量上限。历史批次只展示有任务记录的进程。每项任务按最后一次分配归属，未分配的任务仍可在下方明细查看。可按机器、进程、状态、策略或任务编号筛选。尝试次数取自任务表，不包含每次独立的数据库重试。
+
+默认在各台机器的项目目录 `logs/` 中记录运行日志。可通过 `QUANT_LOG_DIR` 更换目录、`QUANT_LOG_DAYS` 设置归档保留天数（默认 14）。修改配置后重启对应进程。日志在本地时间跨日后的首次写入时轮换，归档名附加日期。各日志在启动和轮换时清理过期归档。
+
+| 日志文件 | 主要内容 |
+|---|---|
+| `master.log` | 服务启动、批次创建、任务分配、过期租约与错误上报 |
+| `host-机器名/launcher.log` | 机器容量、进程启动与退出、上报异常 |
+| `host-机器名/worker-槽位号.log` | 领取、计算、完成耗时、拒绝、数据库重试及异常堆栈 |
+
+用批次号和任务名关联各文件，进程重启后可通过 PID 区分。日志可能包含策略异常细节，限运维人员查看。网页仅显示任务摘要，不读取原始日志。多机运行时在各执行机上查阅相应日志。
 
 ## A 股固定成分股行情
 
@@ -109,4 +129,4 @@ PYTHONPATH=data/qlib/deps python -m scripts.prepare_qlib
 
 此演示用于验证计算复用。股票范围沿用源分类，价格用 close/factor，排除冲突键、无效价格和不相邻交易日收益，单日价格比在 [0.5, 2] 之外的收益记缺失。持仓缺失次日收益按 0 处理。未完整处理分红、拆并股、停牌、退市和成交约束，尤其反转策略可能产生极高的模拟收益。不同窗口的回测起点不同。示例只实现风格因子选股与回测，未估计完整 Barra 风险模型。
 
-参见 [架构与策略接口](ARCHITECTURE.md)。验证命令为 `python -B -m unittest discover` 和 `node --check quant/web/research.js`。
+参见 [架构与策略接口](ARCHITECTURE.md)。测试前运行 `python -m pip install -r requirements-dev.txt`。验证命令为 `python -B -m unittest discover` 和 `node --check quant/web/research.js`。

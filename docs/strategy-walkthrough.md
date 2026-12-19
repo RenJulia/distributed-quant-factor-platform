@@ -28,7 +28,7 @@ flowchart TD
   D --> R["浏览器显示进度与报告"]
 ```
 
-[main()](../quant/__main__.py) 负责启动服务。它调用 serve_forever 后等待请求。接下来有两个入口，一边是研究员点击按钮，另一边是 Worker 来领任务。**两边靠同一个批次编号和数据库里的任务状态接上。**
+[main()](../quant/__main__.py) 负责启动服务。它用 create_app 注册 FastAPI 接口，再由 Uvicorn 监听请求。接下来有两个入口，一边是研究员点击按钮，另一边是 Worker 来领任务。**两边靠同一个批次编号和数据库里的任务状态接上。**
 
 浏览器请求的核心内容如下，source 实际是完整源码。
 
@@ -36,7 +36,7 @@ flowchart TD
 {"dataset":"brazil-v1","strategies":[{"source":"…","params":{"window":20}}]}
 ```
 
-[前端](../quant/web/research.js) 只读取参数声明。点预览后，Master 的 [do_POST](../quant/common/network.py) 调用 [preview](../quant/master/research.py)，返回策略名、任务和边。正式提交调用 submit，重新建图并写库，先返回 run 编号。两次都执行文件顶层代码、prepare 和 workflow。只使用可信文件，避免在这些位置写文件、发送请求或依赖随机状态。预览通过也不能保证实际行情列和计算公式一定有效。
+[前端](../quant/web/research.js) 只读取参数声明。点预览后，Master 的 [POST /research/preview](../quant/common/network.py) 调用 [preview](../quant/master/research.py)，返回策略名、任务和边。正式提交调用 submit，重新建图并写库，先返回 run 编号。两次都执行文件顶层代码、prepare 和 workflow。只使用可信文件，避免在这些位置写文件、发送请求或依赖随机状态。预览通过也不能保证实际行情列和计算公式一定有效。
 
 ## 2　研究员只需要提交什么
 
