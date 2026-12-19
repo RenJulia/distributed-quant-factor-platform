@@ -4,6 +4,16 @@
 
 [分片、故障续算、双节点部署与 FastAPI](docs/recovery.md) · [四个场景与历史批次演示](docs/demo.html) · [从上传到报告的流程图与策略接口](docs/strategy-walkthrough.md) · [逐函数输入输出](docs/functions.md) · [Topk-Dropout 试跑与复现](docs/strategy-walkthrough.md#demo)
 
+## 先看自己要做什么
+
+| 目的 | 使用哪些文件 |
+|---|---|
+| 安装平台或运行测试 | 只需 [requirements.txt](requirements.txt) 一份依赖清单 |
+| 在第一台电脑上启动平台 | [本机启动](#本机启动)使用 `.env` 和 [compose.yaml](compose.yaml) |
+| 给已有平台加一台电脑 | 选择一个启动脚本。Mac 用 [start-client.command](start-client.command)，Windows 用 [start-client.cmd](start-client.cmd)。两者都读取同一份 `client.env` |
+| 编写策略 | 从[标准策略模板](docs/标准策略模板.py)开始，参考 [examples](examples/) |
+| 看进度和实测记录 | [PROGRESS.md](PROGRESS.md) 汇总批次和结果，[演示页](docs/demo.html) 展示图表 |
+
 ## 代码目录
 
 | 目录 | 用途 |
@@ -14,6 +24,9 @@
 | [quant/common/](quant/common/) | HTTP 通信、任务对象、策略加载与计算流程 |
 | [quant/data/](quant/data/) | MySQL 读写、建表脚本、行情导入与 Parquet 文件访问 |
 | [quant/web/](quant/web/) | 工作台页面、脚本和 Cytoscape.js |
+| [scripts/](scripts/) | 启动 Client、检查连接、准备行情与验证故障场景 |
+| [tests/](tests/) | [五组自动化测试](#运行测试)，日常使用平台无需打开 |
+| [docs/](docs/) | 演示页、使用指南、源码手册。配图和数据库关系图集中在 [assets/](docs/assets/) |
 | [factors/](factors/) 与 [examples/](examples/) | 公共算子、组合计算模板和示例策略 |
 
 [命令入口](quant/__main__.py) 与配置仍在 `quant/` 下。策略需要合并多个输入时使用 `from quant.api import combine`。项目根目录的 `data/` 存放本地行情和计算结果，与存放读写代码的 `quant/data/` 分开。
@@ -46,7 +59,7 @@ POLARS_MAX_THREADS=1 QUANT_WORKER_CAPACITY=3 python -m quant serve
 
 启动后可查看 [FastAPI 交互文档](http://127.0.0.1:8767/docs) 和 [OpenAPI 接口定义](http://127.0.0.1:8767/openapi.json)。
 
-打开 [工作台](http://127.0.0.1:8767/)，输入本机 .env 中的 QUANT_TOKEN，连接 Master，选择已登记的行情，点击「载入示例策略」并提交。也可以多选 examples 目录里的文件。所有进程须安装同版代码，使用同一 MySQL、令牌与共享读写目录（默认 data/shared，可设置 QUANT_DATA_ROOT）。异机部署时配置对应数据库地址、网络访问和文件挂载，运行 `python -m quant launcher --master http://主机:8767 --host 机器名`。仅向可信内网及可信研究员开放，上传源码会在 Master 和 Worker 执行。
+打开 [工作台](http://127.0.0.1:8767/)，输入本机 .env 中的 QUANT_TOKEN，连接 Master，选择已登记的行情，点击「载入示例策略」并提交。也可以多选 examples 目录里的文件。所有进程须安装同版代码，使用同一 MySQL、令牌与共享读写目录（默认 data/shared，可设置 QUANT_DATA_ROOT）。异机部署按[双机指南](docs/recovery.md#换成真正的两台电脑)配置。仅向可信内网及可信研究员开放，上传源码会在 Master 和 Worker 执行。
 
 ## 执行记录与日志
 
@@ -129,4 +142,16 @@ PYTHONPATH=data/qlib/deps python -m scripts.prepare_qlib
 
 此演示用于验证计算复用。股票范围沿用源分类，价格用 close/factor，排除冲突键、无效价格和不相邻交易日收益，单日价格比在 [0.5, 2] 之外的收益记缺失。持仓缺失次日收益按 0 处理。未完整处理分红、拆并股、停牌、退市和成交约束，尤其反转策略可能产生极高的模拟收益。不同窗口的回测起点不同。示例只实现风格因子选股与回测，未估计完整 Barra 风险模型。
 
-参见 [架构与策略接口](ARCHITECTURE.md)。测试前运行 `python -m pip install -r requirements-dev.txt`。验证命令为 `python -B -m unittest discover` 和 `node --check quant/web/research.js`。
+## 运行测试
+
+在项目根目录激活虚拟环境，和启动平台共用 `python -m pip install -r requirements.txt`。执行 `python -B -m unittest discover`，默认跳过 3 项需要已初始化 MySQL 的测试。启用数据库测试时，在 Mac 或 Linux 运行 `QUANT_TEST_MYSQL=1 python -B -m unittest discover`。前端脚本可用 `node --check quant/web/research.js` 检查语法。
+
+| 文件 | 验证内容 |
+|---|---|
+| [test_market.py](tests/test_market.py) | 巴西与 Qlib 行情导入、分区读写 |
+| [test_strategies.py](tests/test_strategies.py) | 独立策略、复合策略、网页编写指南和标准模板 |
+| [test_research.py](tests/test_research.py) | 工作流、DAG 合图复用、任务分配与调度 |
+| [test_recovery.py](tests/test_recovery.py) | 数据库事务回滚、租约、异常重试与故障续算 |
+| [test_services.py](tests/test_services.py) | Client 一键启动、FastAPI 接口、日志轮换 |
+
+只检查一组时，例如验证新 Client 的启动配置，可运行 `python -B -m unittest tests.test_services`。

@@ -23,7 +23,7 @@ nav{gap:.45em}nav button{padding:.45em .65em}
 <section id="architecture">
 <h1>平台架构　从上传策略到生成报告</h1>
 <div class="layout">
-<figure><img src="platform-architecture.png" alt="研究员在工作台上传策略，Master 建图调度，Client 领取任务，双方读写共享存储，工作台通过 Master 查询报告"></figure>
+<figure><img src="assets/platform-architecture.png" alt="研究员在工作台上传策略，Master 建图调度，Client 领取任务，双方读写共享存储，工作台通过 Master 查询报告"></figure>
 <div id="steps" aria-label="按计算流程定位架构图">
 <button data-focus="17% 75% 35% 3%"><b>01　研究员上传策略</b>选择行情，上传 Python 文件。网页读取参数表单，提交源码和参数。</button>
 <button data-focus="17% 34.5% 35% 34.5%"><b>02　Master 构建依赖图</b>prepare 校验参数，workflow 声明依赖。合并公共步骤，再按股票或日期拆分任务。</button>
@@ -68,7 +68,7 @@ const runs=[
 ['批量合图','沪深 300 · 3 份独立 + 5 份子任务策略','277 / 277 成功，8 份报告','66121a6575434e56b112eb902ac86962','同一份公共计算可以服务多份策略','548 → 277 个任务',
 '双边框代表共用的步骤。动量、低风险和反转共用清洗、60 日波动率及其标准化、次日收益。选股和回测各自执行。','<b>减少 271 个任务，约 49.5%</b><p>48 个阶段中有 14 个共享阶段。三个 Worker 分别执行 95、92、90 个任务。</p><small>548 是逐份建图的任务数之和。277 是合图后实际执行数。</small>'],
 ['故障隔离','沪深 300 · 同组策略，注入两处错误','221 成功，11 失败，45 受阻','6d9fd32c5714452c809aded5934e0710','两处故障影响三份报告，其余五份照常完成','5 / 8 份报告与对照组一致',
-'红色为直接失败。成交额放大的回测主动抛错，低风险和多因子的共享贝塔窗口设为 −1，10 个分区计算失败。','<b>11 个任务各尝试 3 次</b><p>橙色的 45 个下游任务没有执行。低下行风险、上涨频率、动量、反转和 Qlib TopK 都成功。</p><a href="failure-demo.png" target="_blank">查看报告与错误提示截图 ↗</a>']
+'红色为直接失败。成交额放大的回测主动抛错，低风险和多因子的共享贝塔窗口设为 −1，10 个分区计算失败。','<b>11 个任务各尝试 3 次</b><p>橙色的 45 个下游任务没有执行。低下行风险、上涨频率、动量、反转和 Qlib TopK 都成功。</p><a href="assets/failure-demo.png" target="_blank">查看报告与错误提示截图 ↗</a>']
 ]
 const nav=document.querySelector('nav'),main=document.querySelector('main'),dialog=document.querySelector('dialog')
 const figure=document.querySelector('#architecture figure')
@@ -85,11 +85,11 @@ const firstScenario=main.children.length
 runs.forEach(([name,market,result,id,title,kpi,desc,note],i)=>{
  const url='http://127.0.0.1:8767/#run='+id
  document.querySelector('#runs').insertAdjacentHTML('beforeend',`<tr><td>0${i+1}　${name}</td><td>${market}</td><td>${result}</td><td><a href="${url}" target="_blank"><code>${id.slice(0,8)} ↗</code></a></td><td><button onclick="show(${i+firstScenario})">查看快照 →</button></td></tr>`)
- main.insertAdjacentHTML('beforeend',`<section hidden><h1>0${i+1}　${title}</h1><div class="split"><img src="scenario-${i+1}.png" alt="${name}依赖图，点击放大"><aside><small>${market}</small><div class="kpi">${kpi}</div><p>${desc}</p>${note}<code>${id}</code><a role="button" href="${url}" target="_blank">打开历史批次 ↗</a></aside></div><footer>点击图像放大 · ← → 切换场景 · 固定股票池仅用于计算演示，历史成分存在偏差。</footer></section>`)
+ main.insertAdjacentHTML('beforeend',`<section hidden><h1>0${i+1}　${title}</h1><div class="split"><img src="assets/scenario-${i+1}.png" alt="${name}依赖图，点击放大"><aside><small>${market}</small><div class="kpi">${kpi}</div><p>${desc}</p>${note}<code>${id}</code><a role="button" href="${url}" target="_blank">打开历史批次 ↗</a></aside></div><footer>点击图像放大 · ← → 切换场景 · 固定股票池仅用于计算演示，历史成分存在偏差。</footer></section>`)
 })
 main.insertAdjacentHTML('beforeend',`<section hidden>
 <h1>故障续算　从 5 份报告恢复到 8 份</h1>
-<div class="split"><img src="recovery.png" alt="为三份策略选择修正版的实际续算界面">
+<div class="split"><img src="assets/recovery.png" alt="为三份策略选择修正版的实际续算界面">
 <aside><small>沪深 300 · 单机模拟两个执行节点</small>
 <div class="kpi">复用 211 个 · 重算 66 个</div>
 <p>打开<a href="http://127.0.0.1:8767/#run=6d9fd32c5714452c809aded5934e0710" target="_blank">原故障批次</a>，点击橙色低风险报告，追溯到红色贝塔节点。查看分片后，按左图替换三份代码。</p>

@@ -6,9 +6,9 @@
 
 研究员提交策略、数据集编号和参数。Master 把同批策略合并为一张有向无环图（DAG），空闲的 Worker 主动领取前置条件已满足的任务。工作台按计算阶段展示进度和报告。
 
-![研究工作台、Master、Client 和共享存储之间的任务与数据流](docs/platform-architecture.png)
+![研究工作台、Master、Client 和共享存储之间的任务与数据流](docs/assets/platform-architecture.png)
 
-[下载 16:9 高清汇报图](docs/platform-architecture.png) · [五个策略的计算逻辑](#五个示例策略) · [验证记录](PROGRESS.md)
+[下载 16:9 高清汇报图](docs/assets/platform-architecture.png) · [五个策略的计算逻辑](#五个示例策略) · [验证记录](PROGRESS.md)
 
 **读图顺序**　上方沿 HTTP 请求看策略如何变成任务，下方沿共享存储看真实数据如何传递。Master 保存计划，Worker 直接读取大表。图中的 Client 数量表示可扩展的部署方式，本次实测在一台机器上完成。
 
@@ -110,6 +110,14 @@ flowchart TB
 
 图中的 **Client** 代表一台计算机器。每台机器运行一个 Launcher 和多个 Worker，数量按机器配置确定。图中合并了集群对外的连线。实际运行时，Launcher 和每个 Worker 各自向 Master 发起 HTTP 请求，Master 通过响应返回信息。Client 内部无需额外的转发服务。
 
+## Client 如何加入平台
+
+1. 新电脑运行[一键启动程序](scripts/start_client.py)。首次从 [client.env.example](client.env.example) 生成本机的 `client.env` 并退出。填写后再次启动，脚本先选定该文件，随后加载平台模块。已有环境变量优先，Worker 继承 Launcher 的配置。
+2. 如设置了 `QUANT_SSH_TARGET`，脚本建立 Master 与 MySQL 两条端口转发。共享目录由操作系统挂载，`QUANT_DATA_ROOT` 指向这台电脑上的挂载路径。
+3. [节点检查](scripts/check_node.py)验证 Master、数据库和行情文件，试写临时结果。通过后 Launcher 定期向 `POST /research/hosts` 登记资源，有就绪任务时启动 Worker。Master 用机器名更新登记信息，同一集群内机器名应唯一。
+
+详见[双机操作步骤](docs/recovery.md#换成真正的两台电脑)。普通命令行入口默认读取 `.env`。Launcher 的 `--master` 和 `--host` 分别可覆盖 `QUANT_MASTER_URL` 和 `QUANT_CLIENT_HOST`。
+
 ## 模块职责
 
 架构图按运行角色分组，源码按职责分包。`quant/master/` 负责规划和调度，`quant/client/` 负责本机进程和任务执行。`quant/common/` 存放两端共用的通信、任务对象和策略接口。图中的 `network.py` 由 Master 处理 HTTP 请求，Launcher 和 Worker 使用 `http_client.py` 中的 `request()` 发起请求。
@@ -133,6 +141,8 @@ flowchart TB
 | 数据库访问 | [repository.py](quant/data/repository.py) | 执行 SQL，管理批次、依赖和状态，在事务中分配任务、校验凭证并保存结果 |
 | 文件访问 | [storage.py](quant/data/storage.py) | 校验数据清单，读取交易日和行情分区，读写 Parquet 文件 |
 | 行情导入 | [brazil.py](quant/data/brazil.py) | 从 BovDB 归档提取股票日线，按股票分区，生成清单并登记数据版本 |
+
+[数据库关系图 PNG](docs/assets/quant-er.png) · [矢量图 SVG](docs/assets/quant-er.svg) · [打印版 PDF](docs/assets/quant-er.pdf)
 
 ## 通信关系
 

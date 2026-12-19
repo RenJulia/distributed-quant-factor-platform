@@ -14,15 +14,26 @@
 
 | 调用与输入 | 返回值或执行效果 |
 |---|---|
-| [`setting(key, default=None)`](../quant/config.py#L12) | 根据键读取 QUANT_ 开头的环境变量，未设置则返回默认值。进程环境优先于项目 .env |
+| [`setting(key, default=None)`](../quant/config.py#L15) | 根据键读取 QUANT_ 开头的环境变量，未设置则返回默认值。进程环境优先于启动时选定的配置文件 |
+| [`master_url()`](../quant/config.py#L19) | 读取 QUANT_MASTER_URL，缺省连接本机 8767 端口 |
+
+### [Client 一键启动](../scripts/start_client.py)
+
+| 调用与输入 | 返回值或执行效果 |
+|---|---|
+| `prepare_config(path)` | 首次生成 client.env 并退出，已有文件保持原样 |
+| `validate(get, master)` | 检查配置和挂载目录，返回机器名 |
+| `ssh_command(get, master)`、`tunnel(get, master, stop)` | 按配置生成转发命令并管理 SSH 进程，未指定目标时跳过 |
+| [`check(master, dataset)`](../scripts/check_node.py) | 检查接口、MySQL、行情和结果目录，失败时中止启动 |
+| `main()` | 选择配置文件、检查连接并启动 Launcher |
 
 ### [quant/__main__.py](../quant/__main__.py)
 
 | 调用与输入 | 返回值或执行效果 |
 |---|---|
-| [`bounded(low, high)`](../quant/__main__.py#L9) | 给定上下限，返回命令行整数校验函数 |
-| [`bounded.parse(s)`](../quant/__main__.py#L10) | 把字符串转成范围内整数，越界抛错 |
-| [`main()`](../quant/__main__.py#L18) | 解析进程参数，按 init、brazil、serve、launcher、worker、show 分派。show 输出批次 JSON |
+| [`bounded(low, high)`](../quant/__main__.py#L11) | 给定上下限，返回命令行整数校验函数 |
+| [`bounded.parse(s)`](../quant/__main__.py#L12) | 把字符串转成范围内整数，越界抛错 |
+| [`main()`](../quant/__main__.py#L20) | 解析进程参数，按 init、brazil、serve、launcher、worker、show 分派。show 输出批次 JSON |
 
 ### [quant/common/network.py](../quant/common/network.py)
 

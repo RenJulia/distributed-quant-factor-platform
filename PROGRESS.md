@@ -1,10 +1,17 @@
 # 项目进度
 
-## 2026 年 12 月 18 日 · 当前版本
+## 2026 年 12 月 19 日 · 当前版本
 
 平台已跑通可信 Python 策略上传、参数校验、依赖图预览、同批公共计算复用、分片调度与回测报告。实测范围为单机多进程。详见[模块架构与通信](ARCHITECTURE.md)和[五个示例策略](ARCHITECTURE.md#五个示例策略)。
 
-![分布式量化因子计算平台架构](docs/platform-architecture.png)
+![分布式量化因子计算平台架构](docs/assets/platform-architecture.png)
+
+## 本次更新
+
+- 新增 [Client 一键启动](docs/recovery.md#换成真正的两台电脑)。本机临时节点通过 Master、MySQL、18 个行情分区和结果目录读写检查，登记容量为 2。实际双机的 SSH、共享挂载和 Windows 启动仍待验证。
+- [双 Client 演示](http://127.0.0.1:8767/#run=e4fa8305a8084228af145b49681b587f)使用同一台 Mac 上两组进程运行中证 500 Topk-Dropout，分别完成 84 和 56 个任务，共 140 个。此记录验证调度分配，不能用于估算跨机加速比。
+- Master 的 12 个业务接口迁移到 FastAPI。[原故障批次](http://127.0.0.1:8767/#run=6d9fd32c5714452c809aded5934e0710)修正后，[续算批次](http://127.0.0.1:8767/#run=22f326bd55c9456391003f820a9ee678)复用 211 个任务，重算 66 个，产出 8 份报告。
+- 安装与测试统一使用 [requirements.txt](requirements.txt)，12 个测试模块合并为[五组](README.md#运行测试)，保留原有 52 项测试。演示图与数据库关系图统一存放在 [docs/assets/](docs/assets/)。
 
 ## 会议演示
 
@@ -44,7 +51,7 @@
 
 在已配置本地数据库、Master 和 Worker 的环境运行 `python -m scripts.verify_failure 沪深300-固定池20261217`。默认连接端口 8767。脚本会新增两个批次，只修改提交副本，保留示例源文件。
 
-![故障演练的报告和全局依赖图](docs/failure-demo.png)
+![故障演练的报告和全局依赖图](docs/assets/failure-demo.png)
 
 ## 独立策略实测
 
