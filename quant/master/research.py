@@ -57,17 +57,7 @@ def resume(run, replacements):
     return dict(run=new, reused=len(reused), pending=len(nodes)-len(reused))
 
 
-def register(host, slots, memory):
-    if not isinstance(host, str) or not 0 < len(host) <= 96 or "/" in host:
-        raise ValueError("执行机名称无效")
-    if type(slots) is not int or not 0 <= slots <= 128 or type(memory) is not int or memory < 0:
-        raise ValueError("执行机容量无效")
-    repo.register_host(host, slots, memory)
-
-
-def demand(available=None):
-    if available is not None and (type(available) is not int or available < 0):
-        raise ValueError("执行机可用内存无效")
+def demand():
     total, ready = 0, 0
     for run in repo.active_runs():
         counts = repo.recover_and_measure(run)
@@ -76,24 +66,22 @@ def demand(available=None):
     return {"demand":total, "ready":ready}
 
 
-def claim(host, worker, slot, memory, lease):
+def claim(host, worker, slot, memory, lease, slots):
+    if not isinstance(host, str) or not 0 < len(host) <= 96 or "/" in host:
+        raise ValueError("执行机名称无效")
     if (type(memory) is not int or memory < 0 or type(slot) is not int or slot < 0
+            or type(slots) is not int or not 0 <= slots <= 128
             or not isinstance(worker, str) or not 1 <= len(worker) <= 120):
-        raise ValueError("Worker 名称或内存预算无效")
-    # 查询这台机器是否仍然在线、计算槽位是否有效，以及当前有哪些尚未结束的批次。
-    budget, runs = repo.claim_candidates(host, slot)
-    if budget is None:
+        raise ValueError("Worker 名称或容量无效")
+    if slot >= slots or memory == 0:
         return {"status":"wait"}
-    admitted = min(memory, budget)
-    if admitted == 0:
-        return {"status":"wait"}
-    for run in runs:
+    for run in repo.claim_candidates(host, slots, memory):
         token = uuid4().hex
         #领取任务
-        task = repo.claim_task(run, host, worker, admitted, lease, token)
+        task = repo.claim_task(run, host, worker, memory, lease, token)
         if task is not None:
             logging.info("分配任务 run=%s task=%s worker=%s attempt=%s", run, task["name"], worker, task["attempts"])
-            return dict(task, status="work", run=run, token=token, lease=lease, admitted_mb=admitted)
+            return dict(task, status="work", run=run, token=token, lease=lease, admitted_mb=memory)
     return {"status":"wait"}
 
 
@@ -111,4 +99,4 @@ def detail(run):
                              else "memory" if node["name"] in no_capacity else "ready")
         elif node["state"] == "done":
             node["completed_units"] = node["total_units"]
-    return {key: snapshot[key] for key in ("tasks", "edges", "results", "strategies", "hosts")}
+    return {key: snapshot[key] for key in ("tasks", "edges", "results", "strategies", "hosts", "elapsed_seconds")}

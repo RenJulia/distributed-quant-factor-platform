@@ -32,7 +32,8 @@ def main():
     s.add_argument("--host",default="127.0.0.1")
     s.add_argument("--port",type=int,default=8767)
     s.add_argument("--no-local-workers",action="store_true")
-    s.add_argument("--lease",type=bounded(2,3600),default=30)
+    s.add_argument("--task-timeout", "--lease", dest="lease", type=bounded(2,3600), default=300,
+                   help="每个任务单次尝试的最长秒数，默认 300")
     s = commands.add_parser("worker")
     s.add_argument("--research-host",required=True)
     s.add_argument("--slot",type=int,default=0,help=argparse.SUPPRESS)
@@ -58,7 +59,7 @@ def main():
             pass
     elif a.cmd=="serve":
         import uvicorn
-        from .common.network import create_app
+        from .master.http_server import create_app
 
         log = configure("master")
         config = uvicorn.Config(create_app(a.lease), host=a.host, port=a.port, log_config=None,
@@ -84,7 +85,7 @@ def main():
                     thread.join()
     elif a.cmd=="worker":
         configure(f"worker-{a.slot}", a.research_host)
-        from .client.research_worker import work
+        from .client.worker import work
         work(a.master,a.research_host,a.slot)
     elif a.cmd=="show":
         from .master.research import detail

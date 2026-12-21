@@ -100,6 +100,88 @@ class StrategyExamples(TestCase):
                 self.assertEqual(len(stage["uses"]), 1)
 
 
+class AlphaRotationTests(TestCase):
+    def setUp(self):
+        self.impl = strategy((ROOT / "examples/subtasks/alpha_rotation.py").read_text())
+        self.params = self.impl.prepare({})
+
+    def test_window_lag_and_partition_independence(self):
+        n = 90
+        def bars(code, scale):
+            prices = [scale * (100+i+i%3) for i in range(n)]
+            return pl.DataFrame(dict(instrument_id=[code]*n, trade_date=list(map(str,range(100,100+n))),
+                _previous_session=list(map(str,range(99,99+n))), close=prices, open=prices,
+                high=prices, low=prices, volume=[1000+i%7 for i in range(n)],
+                amount=[p*1000 for p in prices], ambiguous=[False]*n))
+        a = bars("A", 1.)
+        expected = self.impl.compute(a, self.params)
+        # Run every declared feature branch on the same preprocessed partition.
+        params = self.impl.prepare({"expanded":1})
+        stages = Workflow(self.impl).build(params)
+        self.assertEqual(sum(stage["method"]=="single" for stage in stages.values()),106)
+        self.assertEqual(len(stages),136)
+        values = {"bars": a}
+        for name, stage in stages.items():
+            args = {k:values[v] for k,v in stage["inputs"].items()}
+            values[name] = getattr(self.impl, stage["method"])(**args, params=params)
+            if stage["method"] == "aggregate":
+                break
+        from polars.testing import assert_frame_equal
+        assert_frame_equal(values[name], expected)
+        self.assertEqual(expected.height, n-61)
+        self.assertEqual(expected.width, 7)
+        self.assertTrue(expected.select(pl.all().exclude("instrument_id","trade_date").is_finite().all()).row(0)
+                        == (True,)*5)
+        # Changing the current close cannot change today's lagged score.
+        a[-1, "close"] = 10000.
+        actual = self.impl.compute(pl.concat([bars("B", 2.), a]), self.params)
+        self.assertTrue(actual.filter(pl.col("instrument_id")=="A").equals(expected))
+        self.assertTrue(self.impl.compute(a.filter(pl.col("trade_date")!="150"), self.params).is_empty())
+
+    def test_near_ties_are_resolved_by_stock_id(self):
+        data = pl.DataFrame(dict(trade_date=["01"]*2, instrument_id=["B","A"],
+                                 **{key:[.1+1e-16, .1] for key in self.impl.weights}))
+        scores = self.impl.score(data, self.params)
+        self.assertEqual(scores["score"].to_list(), [.75, .75])
+        picks = self.impl.rotate(scores, self.impl.prepare({"top":1, "drop":1}))
+        self.assertEqual(picks["instrument_id"].to_list(), ["A"])
+
+    def test_exposure_and_trading_limit(self):
+        from examples.subtasks.alpha_rotation import WINDOWS, features, candle_features, WEIGHTS
+        count = sum(len(xs) for n in WINDOWS for xs in features(n).values())
+        self.assertEqual(count + len(candle_features()), 106)
+        self.assertAlmostEqual(sum(WEIGHTS.values()), 1.)
+        data = pl.DataFrame(dict(trade_date=["01"]*4+["02"]*4,
+                                 instrument_id=list("ABCDCDAB"), score=[4,3,2,1]*2))
+        picks = self.impl.rotate(data, self.impl.prepare({"top":2,"drop":1}))
+        self.assertEqual(set(picks["instrument_id"][-2:]), {"A","C"})
+        with self.assertRaises(ValueError):
+            self.impl.prepare({"top":2, "drop":3})
+
+
+class RegimeRotationTests(TestCase):
+    def test_factor_branches_share_topk_work(self):
+        items = [dict(source=(ROOT / f"examples/subtasks/{name}.py").read_text())
+                 for name in ("regime_rotation", "qlib_topk")]
+        args = ([f"stock-{i}" for i in range(16)], [str(i) for i in range(16)], "sample")
+        plan, nodes, graph = planner.build(items[:1], *args)
+        self.assertEqual((len(plan["stages"]),len(nodes),len(graph.edges)), (46,477,2475))
+        plan, nodes, _ = planner.build(items, *args)
+        self.assertEqual(sum(len(s["uses"]) == 2 for s in plan["stages"].values()), 10)
+        self.assertEqual(len(nodes), 477+140-128)
+
+    def test_signal_executes_next_session_and_changes_style(self):
+        impl = strategy((ROOT / "examples/subtasks/regime_rotation.py").read_text())
+        params = impl.prepare({"lookback":2, "top":1})
+        state = impl.regime(pl.DataFrame(dict(trade_date=["01","02","05","06"],
+                                             m=[.1,.1,-.2,.3])), params)
+        attack = pl.DataFrame(dict(instrument_id=["A","B"]*2, trade_date=["02","02","05","05"],
+                                   score=[1.,0.,1.,0.]))
+        defense = attack.with_columns(score=-pl.col("score"))
+        picks = impl.select(attack, defense, state, params)
+        self.assertEqual(picks.sort("trade_date").rows(), [("A","05"),("B","06")])
+
+
 class StrategyGuideTests(TestCase):
     def test_api_preserves_registered_functions(self):
         for name, (fn, _, _) in OPERATORS.items():

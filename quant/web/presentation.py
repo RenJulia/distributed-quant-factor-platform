@@ -38,7 +38,7 @@ def _execution(task):
     elif error == "can't convert negative int to unsigned":
         item["reason"] = "计算收到负整数，请检查窗口大小"
     elif error == "Worker lease expired":
-        item["reason"] = "租约超时"
+        item["reason"] = "任务执行超时" if task["state"] == "failed" else "任务超时，等待重试"
     elif error.startswith("MySQL "):
         item["reason"] = "数据库操作失败"
     elif task["state"] == "failed":
@@ -57,6 +57,8 @@ def run_view(detail):
             task["shard"] = source["instrument_id"]
     view = dict(tasks=tasks, strategies=detail["strategies"], edges=detail["edges"])
     if "results" in detail:
+        if "elapsed_seconds" in detail:
+            view["elapsed_seconds"] = detail["elapsed_seconds"]
         view["results"] = _report(detail["results"])
         view["execution"] = {t["name"]: _execution(t) for t in detail["tasks"]}
         view["hosts"] = [{k: h[k] for k in ("host", "slots", "memory_mb")}

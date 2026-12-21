@@ -36,7 +36,7 @@ flowchart TD
 {"dataset":"brazil-v1","strategies":[{"source":"…","params":{"window":20}}]}
 ```
 
-[前端](../quant/web/research.js) 只读取参数声明。点预览后，Master 的 [POST /research/preview](../quant/common/network.py) 调用 [preview](../quant/master/research.py)，返回策略名、任务和边。正式提交调用 submit，重新建图并写库，先返回 run 编号。两次都执行文件顶层代码、prepare 和 workflow。只使用可信文件，避免在这些位置写文件、发送请求或依赖随机状态。预览通过也不能保证实际行情列和计算公式一定有效。
+[前端](../quant/web/research.js) 只读取参数声明。点预览后，Master 的 [POST /research/preview](../quant/master/http_server.py) 调用 [preview](../quant/master/research.py)，返回策略名、任务和边。正式提交调用 submit，重新建图并写库，先返回 run 编号。两次都执行文件顶层代码、prepare 和 workflow。只使用可信文件，避免在这些位置写文件、发送请求或依赖随机状态。预览通过也不能保证实际行情列和计算公式一定有效。
 
 ## 2　研究员只需要提交什么
 
@@ -104,7 +104,7 @@ clean 输出股票编号、日期、代码、成交量 volume、成交额 amount
 
 ### Worker 怎么知道什么时候可以继续
 
-[Launcher](../quant/client/launcher.py) 登记进程槽位和可用内存。[Worker](../quant/client/research_worker.py) 领到任务和临时凭证，读计划及上游结果，调用 run_stage。公共方法按登记号和版本查找，私有方法按名字调用策略实例。表格写共享目录，文件引用或小结果经 finish_task 写回 MySQL。后续 Worker 在下一次领取时发现依赖已满足。
+[Launcher](../quant/client/launcher.py) 检查本机资源，按需启动进程。[Worker](../quant/client/worker.py) 领到任务和临时凭证，读计划及上游结果，调用 run_stage。公共方法按登记号和版本查找，私有方法按名字调用策略实例。表格写共享目录，文件引用或小结果经 finish_task 写回 MySQL。后续 Worker 在下一次领取时发现依赖已满足。
 
 - 一般计算异常或领取凭证超时，累计领取达 3 次后标记 failed。_recover 沿依赖边把下游标记为 blocked。其他分支可继续。内存不足退回单独记录，不消耗重试次数。
 - 如果上传源码、参数或图本身有错误，建图即中止，整批不会创建。运行中某个共享因子失败，则所有依赖它的报告都受影响。

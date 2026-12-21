@@ -27,7 +27,7 @@ nav{gap:.45em}nav button{padding:.45em .65em}
 <div id="steps" aria-label="按计算流程定位架构图">
 <button data-focus="17% 75% 35% 3%"><b>01　研究员上传策略</b>选择行情，上传 Python 文件。网页读取参数表单，提交源码和参数。</button>
 <button data-focus="17% 34.5% 35% 34.5%"><b>02　Master 构建依赖图</b>prepare 校验参数，workflow 声明依赖。合并公共步骤，再按股票或日期拆分任务。</button>
-<button data-focus="17% 3% 35% 75.3%"><b>03　Worker 并行计算</b>Launcher 管理进程。空闲 Worker 领取上游已完成的任务，执行时定期续租。</button>
+<button data-focus="17% 3% 35% 75.3%"><b>03　Worker 并行计算</b>Launcher 管理进程。空闲 Worker 领取上游已完成的任务，超时后由 Master 回收任务。</button>
 <button data-focus="73% 3% 6% 31%"><b>04　共享存储保存结果</b>MySQL 记录任务状态、依赖和报告。共享 Parquet 保存行情和中间表。</button>
 <button data-focus="49.5% 75% 35% 3%"><b>05　研究员查看报告</b>末端任务汇总结果。工作台按批次号查询进度、成功报告和失败位置。</button>
 </div>

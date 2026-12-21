@@ -2,7 +2,7 @@
 
 ## 先展示现成批次
 
-连接本地工作台，在「进度与报告」查看全局计算依赖。以下链接直接选中相应批次。
+连接本地工作台，在「计算画布」查看全局计算依赖。以下链接直接选中相应批次。
 
 1. [中证 500 · Qlib](http://127.0.0.1:8767/#run=694b199efa1e4a389c89a8f129441e38) 中点「日收益清洗」。16/16 表示 16 个股票分区任务全部成功。点第 16 个小节点看它在哪个 Worker 上执行。再点击标准化，按交易日切成 8 段。同一天的股票放在一起，整体计算只有一个任务。
 2. [原故障组](http://127.0.0.1:8767/#run=6d9fd32c5714452c809aded5934e0710) 中点橙色的低风险报告，再点「查看上游失败」。在红色的贝塔阶段，点一个分片看错误摘要、Worker 和尝试次数。独立分支已完成，直接或间接依赖失败结果的任务会受阻。
@@ -18,7 +18,7 @@ source .venv/bin/activate
 POLARS_MAX_THREADS=1 QUANT_WORKER_CAPACITY=2 python -m quant launcher --master http://127.0.0.1:8767 --host demo-node-B
 ```
 
-如需从零启动，先按 [README](../README.md) 启动数据库和工作台。每台机器名须唯一。上报后到工作台操作，机器分配数量随当时空闲情况变化。短任务可能只由一组领取。
+如需从零启动，先按 [README](../README.md) 启动数据库和工作台。每台机器名须唯一。启动后到工作台操作，机器分配数量随当时空闲情况变化。短任务可能只由一组领取。
 
 在原故障组失败分片下点「查看修正选项并续算」。按图选好三个文件，再点「创建续算批次」。低风险和多因子共用错误贝塔公式，两处都要改。成交额策略主动抛出异常，也要换回正常版本。
 
@@ -58,7 +58,7 @@ POLARS_MAX_THREADS=1 QUANT_WORKER_CAPACITY=2 python -m quant launcher --master h
 
 ### 日常启动与停止
 
-确认共享目录已挂载，再次双击启动脚本。脚本检查 Master、MySQL 批次、所选行情的分区表头和 results 临时文件读写。检查通过后会启动 Launcher。提交一个有多个分片的批次，在「进度与报告」的全局图下确认两个机器名都有完成记录。检查脚本无法单独证明两台机器挂载了同一个目录。
+确认共享目录已挂载，再次双击启动脚本。脚本检查 Master、MySQL 批次、所选行情的分区表头和 results 临时文件读写。检查通过后会启动 Launcher。提交一个有多个分片的批次，在「资源监控」的机器列表中确认两个机器名都有完成记录。检查脚本无法单独证明两台机器挂载了同一个目录。
 
 保持终端开启。批次结束后按 Ctrl+C，脚本会停止本节点的 Worker 和它创建的 SSH 转发。自动转发中断后需要重新启动脚本。避免重复启动同名节点。
 
@@ -66,7 +66,7 @@ POLARS_MAX_THREADS=1 QUANT_WORKER_CAPACITY=2 python -m quant launcher --master h
 
 ## FastAPI 如何替代手写 HTTP 解析
 
-启动命令仍是 `python -m quant serve`。[main()](../quant/__main__.py) 把租约秒数传给 [create_app()](../quant/common/network.py)，得到一个登记了所有接口的应用。Uvicorn 负责监听端口。应用启动时只登记接口，收到匹配的请求才调用对应的函数。
+启动命令仍是 `python -m quant serve`。[main()](../quant/__main__.py) 把单次任务超时秒数传给 [create_app()](../quant/master/http_server.py)，得到一个登记了所有接口的应用。Uvicorn 负责监听端口。应用启动时同时启动超时回收，客户端断开后仍可检查未完成的任务。
 
 ### 跟一次「提交计算」
 
@@ -106,9 +106,9 @@ def submit(body: Batch) -> dict[str, str]:
 
 ### Worker 什么时候参与
 
-[客户端](../quant/common/http_client.py) 仍向 `POST /research/claim` 发送机器名、进程名、槽位和内存。FastAPI 组装成 Claim 对象，接口把这四个值和 Master 配置的租约秒数交给 `research.claim()`。哪些节点已就绪、谁能领取、结果如何落库，继续由调度和数据层决定。
+[客户端](../quant/client/http_client.py) 仍向 `POST /research/claim` 发送机器名、进程名、槽位、槽位总数和可用内存。FastAPI 组装成 Claim 对象，接口把这些值和 Master 配置的单次任务超时秒数交给 `research.claim()`。哪些节点已就绪、谁能领取、结果如何落库，继续由调度和数据层决定。
 
-通用工作由框架完成，平台仍定义访问令牌、32 MiB 上限、错误提示和租约规则。例如 Worker 续租时，数据库若不再认可这份租约，接口必须返回 HTTP 409 和 `{"ok": false}`，让旧客户端识别租约失效。接口使用普通 def，同步数据库操作由 FastAPI 在线程池中调用。
+通用工作由框架完成，平台仍定义访问令牌、32 MiB 上限、错误提示和租约规则。例如 Worker 报告错误时，数据库若不再认可这份租约，接口必须返回 HTTP 409 和 `{"ok": false}`，让旧客户端识别租约失效。接口使用普通 def，同步数据库操作由 FastAPI 在线程池中调用。
 
 ### 在本机查看一次真实请求
 

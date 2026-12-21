@@ -35,20 +35,25 @@
 | [`bounded.parse(s)`](../quant/__main__.py#L12) | 把字符串转成范围内整数，越界抛错 |
 | [`main()`](../quant/__main__.py#L20) | 解析进程参数，按 init、brazil、serve、launcher、worker、show 分派。show 输出批次 JSON |
 
-### [quant/common/network.py](../quant/common/network.py)
+### [quant/master/http_server.py](../quant/master/http_server.py)
 
 | 调用与输入 | 返回值或执行效果 |
 |---|---|
-| `create_app(lease=30)` | 返回注册好路由和异常处理的 FastAPI 应用，租约单位为秒 |
+| `create_app(lease=300)` | 返回注册好路由和异常处理的 FastAPI 应用，租约单位为秒 |
 | `limits(req, call_next)`、`authorize(auth)` | 限制 POST 请求体为 32 MiB 以内，业务接口校验令牌 |
 | `workspace()`、`workspace_script()`、`graph_script()` | 返回网页及两个脚本 |
 | `stock_examples()`、`independent_examples()`、`datasets()` | 返回示例文件和源码，或行情和字段字典 |
 | `runs()`、`detail(run)` | 返回历史批次列表或指定批次的任务、依赖与报告 |
 | `preview(body: Batch)`、`submit(body: Batch)` | 输入行情和策略列表，预览返回图，提交返回批次号 |
 | `resume(body: Resume)` | 输入原批次号和可选修正源码，返回新批次号、复用数和待计算数 |
-| `register(body: Host)`、`claim(body: Claim)` | 登记机器并返回任务需求，或为 Worker 申请任务 |
-| `beat(body: Lease, response)`、`report_error(body: Failure, response)` | 续租或上报错误，返回 ok。租约失效时返回 409 |
-| [`request(url, path, body=None)`](../quant/common/http_client.py) | Launcher 或 Worker 发送带令牌的 GET 或 JSON POST，返回解码后的响应 |
+| `demand()`、`claim(body: Claim)` | 返回任务需求快照，或为 Worker 申请任务 |
+| `report_error(body: Failure, response)` | 上报错误，返回 ok。租约失效时返回 409 |
+
+### [quant/client/http_client.py](../quant/client/http_client.py)
+
+| 调用与输入 | 返回值或执行效果 |
+|---|---|
+| [`request(url, path, body=None)`](../quant/client/http_client.py) | Launcher 或 Worker 发送带令牌的 GET 或 JSON POST，返回解码后的响应 |
 
 ## 2　工作台
 
@@ -106,9 +111,8 @@
 | [`_plan(dataset, selections)`](../quant/master/research.py#L7) | 检查配置数量与行情来源，返回计划、任务、图 |
 | [`preview(dataset, selections)`](../quant/master/research.py#L18) | 返回可画图的策略名、任务、边，不创建批次 |
 | [`submit(dataset, selections)`](../quant/master/research.py#L32) | 写入计划、排序和边，返回新批次编号 |
-| [`register(host, slots, memory)`](../quant/master/research.py#L40) | 校验主机名、槽位数和可用内存，刷新登记 |
-| [`demand(available=None)`](../quant/master/research.py#L48) | 回收超时任务，返回运行与就绪任务总数 demand 和就绪数 ready |
-| [`claim(host, worker, slot, memory, lease)`](../quant/master/research.py#L59) | 结合主机与进程预算，返回 wait 或带凭证的 work 任务 |
+| [`demand()`](../quant/master/research.py#L60) | 回收超时任务，返回运行与就绪任务总数 demand 和就绪数 ready |
+| [`claim(host, worker, slot, memory, lease, slots)`](../quant/master/research.py#L69) | 检查本次请求的槽位和内存，返回 wait 或带凭证的 work 任务 |
 | [`detail(run)`](../quant/master/research.py#L77) | 根据上游和主机状态解释 pending，返回任务、边、策略名和报告，未知批次返回 None |
 
 ### [quant/common/strategy_loader.py](../quant/common/strategy_loader.py)
@@ -156,23 +160,27 @@ TaskSpec 描述任务所属阶段、策略序号、分片和单位数。TaskLeas
 |---|---|
 | [`TaskAssignment.from_reply(reply, fallback_budget=0)`](../quant/common/tasks.py#L21) | 从领取响应构造 TaskAssignment，缺少内存预算时用后备值 |
 
+### [quant/client/resources.py](../quant/client/resources.py)
+
+| 调用与输入 | 返回值或执行效果 |
+|---|---|
+| [`available_mb()`](../quant/client/resources.py#L12) | 结合系统和容器限制，扣除预留量，返回可用 MiB |
+| [`capacity()`](../quant/client/resources.py#L24) | 读取本机进程容量上限 |
+
 ### [quant/client/launcher.py](../quant/client/launcher.py)
 
 | 调用与输入 | 返回值或执行效果 |
 |---|---|
-| [`available_mb()`](../quant/client/launcher.py#L19) | 结合系统和容器限制，扣除预留量，返回可用 MiB |
-| [`launch(url, stop, host=None)`](../quant/client/launcher.py#L31) | 登记容量，按槽位启动和回收 Worker，收到停止信号后关闭子进程 |
-| [`start(url)`](../quant/client/launcher.py#L69) | 在后台启动 Launcher，返回停止事件和线程 |
+| [`launch(url, stop, host=None)`](../quant/client/launcher.py#L15) | 查询任务需求，按槽位启动和回收 Worker，收到停止信号后关闭子进程 |
+| [`start(url)`](../quant/client/launcher.py#L52) | 在后台启动 Launcher，返回停止事件和线程 |
 
-### [quant/client/research_worker.py](../quant/client/research_worker.py)
+### [quant/client/worker.py](../quant/client/worker.py)
 
 | 调用与输入 | 返回值或执行效果 |
 |---|---|
-| [`heartbeats(url, key, lease)`](../quant/client/research_worker.py#L24) | 在计算期间维护续租线程，退出时停止 |
-| [`heartbeats.heartbeat()`](../quant/client/research_worker.py#L27) | 每隔租约时长的三分之一请求续期，凭证失效时结束 |
-| [`work(url, host, slot)`](../quant/client/research_worker.py#L46) | 循环检查内存、请求任务、等待或执行 |
-| [`execute(url, host, task: TaskAssignment)`](../quant/client/research_worker.py#L71) | 读取计划及上游，执行 run_stage，保存结果。普通异常上报错误，内存不足退回 |
-| [`reject(lease: TaskLease, host, budget, reason)`](../quant/client/research_worker.py#L100) | 记录当前主机的预算限制，凭证失效时抛出 LeaseLost |
+| [`work(url, host, slot)`](../quant/client/worker.py#L22) | 循环检查内存、请求任务、等待或执行 |
+| [`execute(url, host, task: TaskAssignment)`](../quant/client/worker.py#L97) | 读取计划及上游，执行 run_stage，保存结果。普通异常上报错误，内存不足退回 |
+| [`reject(lease: TaskLease, host, budget, reason)`](../quant/client/worker.py#L142) | 记录当前主机的预算限制，凭证失效时抛出 LeaseLost |
 
 ## 5　行情、文件与数据库
 
@@ -213,19 +221,18 @@ TaskSpec 描述任务所属阶段、策略序号、分片和单位数。TaskLeas
 | [`transaction()`](../quant/data/repository.py#L17) | 提供数据库游标，正常退出提交，最终关闭连接 |
 | [`init()`](../quant/data/repository.py#L30) | 执行两份 SQL 建表脚本 |
 | [`lock_run(cursor, run)`](../quant/data/repository.py#L44) | 锁住批次行，串行化同批状态变更 |
-| [`update(run, name, token, action, lease, error='')`](../quant/data/repository.py#L58) | 按有效凭证续期或登记错误，返回是否更新成功 |
+| [`update(run, name, token, action, error='')`](../quant/data/repository.py#L69) | 按有效凭证登记错误，返回是否更新成功 |
 | [`runs()`](../quant/data/repository.py#L73) | 返回最近 50 个研究批次 |
 | [`register_market(dataset, source, asof, symbols, partitions)`](../quant/data/repository.py#L81) | 写入数据集元信息 |
 | [`market_source(dataset)`](../quant/data/repository.py#L87) | 按编号取数据清单引用，无记录返回空串 |
 | [`datasets()`](../quant/data/repository.py#L94) | 返回已登记的股票行情列表 |
 | [`create_research_run(run, dataset, definitions, nodes, order, edges)`](../quant/data/repository.py#L123) | 在一次事务里写批次、计划、任务、优先号和依赖 |
-| [`register_host(host, slots, memory)`](../quant/data/repository.py#L137) | 插入或刷新机器容量与最后在线时间 |
-| [`_recover(c, run)`](../quant/data/repository.py#L144) | 回收过期任务、传播阻塞，全部结束后记录完成时间 |
+| [`_recover(c, run)`](../quant/data/repository.py#L173) | 回收过期任务、传播阻塞，全部结束后记录完成时间 |
 | [`_active_runs(c)`](../quant/data/repository.py#L158) | 用现有游标按创建顺序查询活跃批次编号 |
 | [`active_runs()`](../quant/data/repository.py#L164) | 新建事务读取活跃批次列表 |
-| [`recover_and_measure(run)`](../quant/data/repository.py#L169) | 回收后统计可运行和正在运行的任务 |
-| [`claim_candidates(host, slot)`](../quant/data/repository.py#L179) | 检查主机最近 10 秒登记与槽位，返回预算和候选批次 |
-| [`claim_task(run, host, worker, memory, lease_seconds, token)`](../quant/data/repository.py#L187) | 按 READY 和退回记录选择一个任务，写入令牌、到期时间、尝试数并返回任务，无任务返回 None |
+| [`recover_and_measure(run)`](../quant/data/repository.py#L200) | 回收后统计可运行和正在运行的任务 |
+| [`claim_candidates(host, slots, memory)`](../quant/data/repository.py#L210) | 返回活动批次列表，有活动批次时记录本次容量 |
+| [`claim_task(run, host, worker, memory, lease_seconds, token)`](../quant/data/repository.py#L221) | 按 READY 和退回记录选择一个任务，写入令牌、到期时间、尝试数并返回任务，无任务返回 None |
 | [`load_inputs(run, name)`](../quant/data/repository.py#L206) | 返回当前任务所需的局部计划和按优先号排列的上游阶段与结果对 |
 | [`_lock_current_lease(c, lease)`](../quant/data/repository.py#L237) | 锁住并核对正在运行且未超时的凭证，返回布尔值 |
 | [`finish_task(lease: TaskLease, result)`](../quant/data/repository.py#L244) | 有效时写 done 和结果，返回是否成功 |

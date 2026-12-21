@@ -1,54 +1,51 @@
 """One launcher per machine admits Worker processes before they claim tasks."""
 import logging
-import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import threading
 from urllib.error import URLError
 
-import psutil
-
-from ..config import setting
-from ..common.http_client import request
+from .http_client import request
+from .resources import available_mb, capacity, sample_processes
 
 log = logging.getLogger(__name__)
-MIB = 1024 * 1024
 
-# 返回扣除预留量后的可用内存
-def available_mb():
-    available = psutil.virtual_memory().available
-    cgroup = Path("/sys/fs/cgroup")
-    try:
-        limit = (cgroup / "memory.max").read_text().strip()
-        if limit != "max":
-            available = min(available, int(limit) - int((cgroup / "memory.current").read_text()))
-    except FileNotFoundError:
-        pass
-    return max(0, available // MIB - int(setting("RESERVE_MB", 256)))
 
-# 向 Master 报告机器容量并查询是否有就绪任务
+def _monitor(url, host, children, stop):
+    # Reporting stalls or an older Master must not delay launching or replacing Workers.
+    processes = {}
+    warned = False
+    while not stop.wait(1):
+        try:
+            samples = sample_processes(children.copy(), processes)
+            if samples:
+                request(url, "research/samples", dict(host=host, samples=samples))
+                warned = False
+        except Exception:
+            if not warned:
+                log.warning("资源采样上报失败 host=%s，下一轮重试", host, exc_info=True)
+                warned = True
+
+
 def launch(url, stop, host=None):
     host = host or socket.gethostname()
-    # 获取本机 CPU 数量
-    cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
-    # 默认最多启动 8 个进程。如果用户手动配置了 worker 数，则使用用户设置的
-    maximum = max(0, min(int(setting("WORKER_CAPACITY", min(8, cpus))), 128))
+    maximum = capacity()
     log.info("启动 host=%s capacity=%s", host, maximum)
     children = {}
+    monitor_stop = threading.Event()
+    monitor = threading.Thread(target=_monitor, args=(url, host, children, monitor_stop), daemon=True)
+    monitor.start()
     try:
         while not stop.is_set():
             for slot, child in list(children.items()):
                 if child.poll() is not None:
                     log.warning("进程退出 slot=%s pid=%s code=%s", slot, child.pid, child.returncode)
                     del children[slot]
-            memory = available_mb()
-            slots = maximum if memory > 0 else 0
+            memory = available_mb() if len(children) < maximum else 0
             try:
-                answer = request(url, "research/hosts", {"host":host,"slots":slots,"memory":memory,"available":memory})
-                if answer.get("ready", answer["demand"]):
-                    for slot in range(slots):
+                if memory and request(url, "research/demand")["ready"]:
+                    for slot in range(maximum):
                         if slot not in children:
                             children[slot] = subprocess.Popen([
                                 sys.executable, "-m", "quant", "worker", "--master", url,
@@ -56,9 +53,10 @@ def launch(url, stop, host=None):
                             ])
                             log.info("启动 Worker slot=%s pid=%s available_mb=%s", slot, children[slot].pid, memory)
             except (URLError, OSError):
-                log.exception("上报资源或启动 Worker 失败 host=%s", host)
+                log.exception("查询需求或启动 Worker 失败 host=%s", host)
             stop.wait(1)
     finally:
+        monitor_stop.set()
         log.info("停止 host=%s workers=%s", host, len(children))
         for child in children.values():
             if child.poll() is None:
@@ -69,6 +67,7 @@ def launch(url, stop, host=None):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+        monitor.join(timeout=1)
 
 
 def start(url):

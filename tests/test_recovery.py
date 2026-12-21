@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pymysql
 
-from quant.client import research_worker as worker
+from quant.client import worker
 from quant.common.tasks import TaskAssignment, TaskLease
 from quant.data import repository as repo
 from quant.master import planner, research
@@ -43,7 +43,6 @@ class TransactionTests(unittest.TestCase):
 class WorkerDatabaseTests(unittest.TestCase):
     def setUp(self):
         self.task = TaskAssignment(TaskLease("run1", "s1/report", "private-token"), "r1", None, 30, 500)
-        self.enterContext(patch.object(worker, "heartbeats", return_value=nullcontext()))
         self.enterContext(patch.object(worker, "available_mb", return_value=500))
         self.sleep = self.enterContext(patch.object(worker, "sleep"))
         self.http = self.enterContext(patch.object(worker, "request"))
@@ -117,6 +116,30 @@ class MySQLRecoveryTests(unittest.TestCase):
                 raise RuntimeError("interrupted before commit")
         self.assertEqual(repo.market_source(dataset), "")
 
+    def test_timeout_requeues_then_blocks_only_descendants(self):
+        run = uuid4().hex
+        plan, nodes, graph = planner.build(selections(True), ["stock-1"], [str(i) for i in range(16)], "sample")
+        with repo.transaction() as c, patch.object(repo, "transaction", side_effect=lambda: nullcontext(c)):
+            try:
+                repo.register_market(run, "test", "2026-01-01", 1, 1)
+                repo.create_research_run(run, run, plan, nodes, graph.order, graph.edges)
+                self.assertIn(run, repo.claim_candidates(run, 1, 512))
+                for attempt in range(1, 4):
+                    task = repo.claim_task(run, run, "worker", 512, 300, str(attempt))
+                    self.assertEqual(task["attempts"], attempt)
+                    name = task["name"]
+                    c.execute("UPDATE tasks SET expires=NOW(6) WHERE run_id=%s AND name=%s", (run,name))
+                    self.assertFalse(repo.finish_task(TaskLease(run, name, str(attempt)), 99))
+                    with self.assertLogs(level="WARNING"):
+                        repo.recover_and_measure(run)
+                c.execute("SELECT name,state FROM tasks WHERE run_id=%s", (run,))
+                states = {t["name"]: t["state"] for t in c}
+                self.assertEqual(states[name], "failed")
+                self.assertIn("blocked", states.values())
+                self.assertIn("pending", states.values())
+            finally:
+                c.connection.rollback()
+
     def test_lease_fences_late_writes_and_error_reports(self):
         # Only the current connection sees these temporary tables.
         with repo.transaction() as c:
@@ -130,13 +153,13 @@ class MySQLRecoveryTests(unittest.TestCase):
             c.execute("""INSERT INTO tasks(run_id,name,kind,priority_no,state,token,expires,attempts)
                          VALUES('r','t','g1',1,'running','live',NOW()+INTERVAL 1 MINUTE,1)""")
             with patch.object(repo, "transaction", side_effect=lambda: nullcontext(c)):
-                self.assertFalse(repo.update("r","t","old","database_error",30,"db"))
-                self.assertTrue(repo.update("r","t","live","database_error",30,"db"))
+                self.assertFalse(repo.update("r","t","old","database_error","db"))
+                self.assertTrue(repo.update("r","t","live","database_error","db"))
                 c.execute("SELECT state,attempts,error_text FROM tasks")
                 self.assertEqual(c.fetchone(), dict(state="failed", attempts=0, error_text="db"))
                 for attempt in range(1, 4):
                     c.execute("UPDATE tasks SET state='running',token='calc',attempts=%s", (attempt,))
-                    self.assertTrue(repo.update("r", "t", "calc", "error", 30, "strategy"))
+                    self.assertTrue(repo.update("r", "t", "calc", "error", "strategy"))
                     c.execute("SELECT state,attempts FROM tasks")
                     state = "pending" if attempt < 3 else "failed"
                     self.assertEqual(c.fetchone(), dict(state=state, attempts=attempt))
@@ -145,7 +168,7 @@ class MySQLRecoveryTests(unittest.TestCase):
                 self.assertTrue(repo.finish_task(lease, 42))
                 c.connection.commit()  # The first write succeeded but its acknowledgement was lost.
                 self.assertFalse(repo.finish_task(lease, 99))
-                self.assertFalse(repo.update("r","t","new","database_error",30,"late"))
+                self.assertFalse(repo.update("r","t","new","database_error","late"))
                 c.execute("SELECT state,result FROM tasks")
                 self.assertEqual(c.fetchone(), dict(state="done", result="42"))
 

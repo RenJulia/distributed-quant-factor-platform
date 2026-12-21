@@ -1,0 +1,204 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quant / 运行工作台 · 交互样稿</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;color:#212428;--line:#e3e5e7;--sub:#71767e;--accent:#13996e;font-variant-numeric:tabular-nums}
+button,select{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid var(--line);border-radius:6px;padding:6px 11px;display:inline-flex;align-items:center;justify-content:center;gap:7px}button:hover,select:hover{background:#f4f5f6;border-color:#cdd0d3}button:focus-visible{outline:2px solid #5988e9}
+svg{display:block}header,.row,.tool,.links,.bar,.controls,.space{display:flex;align-items:center;gap:12px}.space{justify-content:space-between}.push{margin-left:auto}
+header{height:55px;border-bottom:1px solid var(--line);padding:0 21px;font-size:13px}header strong{font-size:17px;letter-spacing:-.4px}header em{color:#d4d6da;font:20px sans-serif}small,.sub{color:var(--sub);font-size:13px}#avatar{background:#d8f2e4;border-radius:50%;display:grid;place-items:center;font-weight:600;width:29px;height:29px;color:#14684b}
+main{display:flex;min-height:calc(100vh - 55px)}aside{background:#f9f9fa;border-right:1px solid var(--line);width:215px;flex:none;padding:20px 12px;display:flex;flex-direction:column}
+aside button{justify-content:flex-start;background:none;border:0;width:100%;text-align:left;gap:11px;padding:9px 12px;margin:1px 0;color:#51545b}
+aside button.on{background:#eaecee;color:#16191d;font-weight:600}aside h4{font-size:12px;font-weight:500;color:#777d85;margin:5px 12px 10px}hr{border:0;border-bottom:1px solid var(--line);width:100%;margin:20px auto}
+.hist{border-radius:7px;padding:11px 10px;position:relative;display:block;font-size:13px}.hist small{display:block;margin:4px 0 0 16px;font-size:12px}.hist.on small{font-weight:400;color:#555e68}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:2px;margin-right:7px}
+#page{flex:1;min-width:0;display:flex;flex-direction:column}.head{padding:20px 26px 15px}.head .row{gap:11px}h1,h2,h3,p{margin:0}h1{font-size:22px;font-weight:630;letter-spacing:-.5px}h3{font-size:15px;font-weight:600}.pill{background:#eaf3ff;color:#2065c2;padding:2px 9px;font-size:12px;border-radius:20px;font-weight:500}.head p{margin-top:5px;font-size:13px;color:var(--sub)}.head p span{margin:0 9px;color:#c4c8cc}
+.bar{border-bottom:1px solid var(--line);gap:24px;padding:0 26px;font-size:14px}.bar button{border:0;border-radius:0;padding:9px 0 11px;color:#6b7077;background:none;border-bottom:2px solid transparent}.bar .on{border-color:#242629;color:#151719;font-weight:600}
+#stage{display:flex;flex:1;flex-direction:column;min-height:0}
+#canvas{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(#dce0e5 .85px,transparent 1px) 0 0 / 18px 18px,#fafbfc;flex:1;min-height:514px;touch-action:none;cursor:grab}
+#canvas:active{cursor:grabbing}#map{position:absolute;transform-origin:0 0;width:1110px;height:534px;user-select:none}#wires{position:absolute;inset:0;pointer-events:none}
+.node{padding:0;display:block;position:absolute;width:70px;height:70px;background:#fff;transform:translate(-50%,-50%);border-radius:13px;border:1.8px solid var(--c);box-shadow:0 2px 4px #16202b09;transition:opacity .15s}
+.node:hover,.node.chosen{background:white;box-shadow:0 0 0 5px color-mix(in srgb,var(--c) 15%,transparent)}
+.node.src{border-radius:28px 12px 12px 28px}.node>svg{margin:auto;width:36px;height:36px}
+.node .name,.node .desc{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap;top:77px;font-weight:600;font-size:15px;line-height:21px}
+.node .desc{top:100px;font-size:13px;color:#717781;font-weight:400}
+.node .mark{position:absolute;bottom:3px;right:4px;color:var(--c);font-size:14px;line-height:14px;font-weight:700}
+.port{position:absolute;width:9px;height:9px;top:calc(50% - 4.5px);border-radius:50%;background:var(--c);right:-5px}.port.in{left:-5px;border-radius:2px}
+.tool,.controls{position:absolute;z-index:2;gap:2px;background:white;border-radius:7px;box-shadow:0 1px 3px #24385310;border:1px solid var(--line);padding:3px}
+.tool{bottom:17px;left:19px}.controls{right:18px;top:15px}.controls button,.tool button{padding:6px 8px;border:0;font-size:13px}.controls .on{background:#ebedef;font-weight:600}.tool span{font:12px ui-monospace,monospace;color:#616871;min-width:44px;text-align:center}
+.legend{display:flex;gap:17px;color:#666d74;font-size:12px}.legend .dot{vertical-align:1px}.key{position:absolute;bottom:26px;right:24px}
+.detail{position:absolute;right:10px;top:9px;bottom:9px;z-index:4;width:min(320px,95%);background:white;border:1px solid #dbdfe3;border-radius:11px;box-shadow:0 6px 22px #19243311;padding:20px;cursor:auto;overflow:auto}.detail h3{font-size:18px}.detail h4{margin:22px 0 10px;font-size:13px}.parts{display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin:12px 0}.parts button{font-size:13px;border-color:transparent}.parts .on{outline:1.5px solid currentColor}
+.info{background:#f7f8fa;padding:14px;font-size:13px;line-height:2;border-radius:7px}.detail p{font-size:13px;color:var(--sub);margin-top:7px}
+footer{border-top:1px solid var(--line);font-size:13px}footer .row{padding:9px 20px;gap:17px}footer button{font-size:13px;border:0;padding:5px}.plain{padding:4px;border:0;background:none}
+#monitor{padding:22px 26px;max-width:1620px;width:100%;margin:0 auto}.filters{flex-wrap:wrap;margin-bottom:18px}.filters select{font-size:13px}.filters .row{gap:6px}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:9px;overflow:hidden}.metrics button{display:block;text-align:left;border:0;border-radius:0;border-right:1px solid var(--line);padding:13px 18px;color:#60666e;font-size:13px}.metrics button:last-child{border:0}.metrics button.on{box-shadow:inset 0 -2px #23272b;background:#f7f8f9}
+.metrics strong{font-size:23px;font-weight:550;color:#202327;display:block;margin-top:4px}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:17px 0}.panel{border-radius:9px;border:1px solid var(--line);min-width:0;overflow:hidden}.panel .space{padding:15px 18px}.plot{position:relative;padding:0 11px 9px}.plot svg{width:100%;height:212px;overflow:visible}.panel .legend{flex-wrap:wrap;gap:9px}
+table{border-collapse:collapse;width:100%;font-size:13px;text-align:left;white-space:nowrap}td,th{height:40px;padding:7px 18px;border-top:1px solid #ebedef}th{font-size:12px;color:#737983;font-weight:500;background:#fafafa}tbody tr:hover{background:#f7f9fa}td button{font-size:13px;border:0;padding:0;background:none;color:#245eb2}.hint{position:absolute;pointer-events:none;z-index:4;background:#24282e;color:white;font-size:12px;padding:9px 13px;border-radius:6px;line-height:1.8}
+#canvas:fullscreen{height:100vh}body.fold aside{display:none}.muted{opacity:.25}.lineactive{stroke-dasharray:5 5;animation:flow 1s linear infinite}@keyframes flow{to{stroke-dashoffset:-20}}
+@media(prefers-reduced-motion:reduce){.lineactive{animation:none}}
+@media(max-width:1150px){aside{width:185px}.charts{grid-template-columns:1fr}.legend.key{display:none}.head .space{flex-wrap:wrap}#monitor{padding:15px}.panel{overflow:auto}.head .row{flex-wrap:wrap}}
+@media(max-width:820px){body:not(.mobile) aside{display:none}body.mobile aside{display:flex;position:absolute;z-index:6;top:55px;bottom:0;overflow:auto}.head{padding:16px}.bar{padding:0 16px}.metrics{grid-template-columns:1fr 1fr}header{gap:8px;padding:0 12px}header em,header .crumb,.bar .push,.head p span,.head p .optional{display:none}footer .row{flex-wrap:wrap;gap:6px}.controls{right:10px}.filters,.filters .row{flex-wrap:wrap}h1{font-size:19px}}
+</style>
+<header><button class="plain" id="toggle" aria-label="收起侧栏"></button><svg width="26" height="26" viewBox="0 0 26 26"><rect width="26" height="26" rx="7" fill="#19211f"/><path d="M5 17l7-10h4L9 17z" fill="#e8fff4"/><path d="M11 19l8-12h3l-8 12z" fill="#5de5b7"/></svg><strong>Quant</strong><em>/</em><span class="crumb">策略研究工作台</span><em>/</em>进度与报告<span class="push sub">简化依赖 · 模拟数据</span><div id="avatar">研</div></header>
+<main><aside id="side"></aside><div id="page"><div id="top"></div><div id="stage"></div></div></main>
+<script>
+const $=s=>document.querySelector(s)
+const paths={
+menu:'M3 4h18v16H3z M9 4v16',graph:'M3 10h5v5H3z M16 3h5v5h-5z M16 16h5v5h-5z M8 12h4V6h4 M12 12v6h4',cpu:'M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',logs:'M4 4h16v16H4z M8 9l3 3-3 3m5 0h3',fit:'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',plus:'M5 12h14M12 5v14',minus:'M5 12h14',close:'M6 6l12 12M6 18L18 6',arrow:'M5 12h14m-6-6 6 6-6 6',time:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 7v5l4 2',full:'M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5 M4 4l5 5m6 6 5 5',refresh:'M20 10a8 8 0 1 0-1 7M20 4v6h-6'}
+const icon=(k,size=17)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
+const glyph={
+db:'<ellipse cx="18" cy="8" rx="13" ry="5"/><path d="M5 9v18c0 7 26 7 26 0V9"/><path stroke="white" stroke-width="2" fill="none" d="M5 9c0 7 26 7 26 0M5 17c0 7 26 7 26 0"/>',
+fx:'<path d="M26 5c-9-4-10 3-12 14S11 33 5 30M8 14h14M22 20l9 11m0-11-9 11" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" fill="none"/>',
+rank:'<rect x="4" y="18" width="6" height="13" rx="1.6"/><rect x="15" y="11" width="6" height="20" rx="1.6"/><rect x="26" y="4" width="6" height="27" rx="1.6"/>',
+turn:'<path d="M5 16A13 13 0 0128 10l2 3m0-9v9h-9m10 7A13 13 0 018 26l-2-3m0 9v-9h9" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+report:'<path d="M5 3h17l8 8v22H5Z" opacity=".17"/><path d="M6 3h16l8 8v22H6ZM21 3v10h9M11 26l5-6 4 3 5-6" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" fill="none"/>',
+layers:'<path d="M18 2 35 11 18 20 1 11ZM1 18l4-2 13 7 13-7 4 2-17 9zM1 25l4-2 13 7 13-7 4 2-17 9z"/>',
+trend:'<path d="M3 27l10-12 6 6L32 6m-10 0h10v10" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+split:'<path d="M4 18h8c7 0 4-11 12-11h7m-6-5 6 5-6 5M11 18c7 0 6 11 13 11h7m-6-5 6 5-6 5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
+pie:'<path d="M16 4a14 14 0 1016 16H16Z"/><path d="M20 2v14h14A14 14 0 0020 2" opacity=".6"/>',
+filter:'<path d="M3 5h30L21 19v10l-6 3V19Z"/>'}
+const tones={db:'#4588dd',fx:'#8460d2',rank:'#eb9232',turn:'#3d8bdc',report:'#259c7d',layers:'#9766db',trend:'#28a084',split:'#e58138',pie:'#547fda',filter:'#d78237'}
+const dot=c=>'<i class="dot" style="color:'+c+'"></i>'
+const states=['完成','执行中','等待','失败','受阻'],colors=['#1aa178','#3378e2','#bdc3cb','#da4843','#d79329']
+const tabs=['计算画布','资源监控','任务明细'],batches=['三策略联合回测','多因子轮动','故障演练'],totals=[524,67,524]
+let tab=0,batch=0,chosen=-1,host='all',worker='all',metric=0,duration=30,zoom=1,dx=0,dy=0,logs=false,observer
+const workers=['A0','A1','B0','B1'],palette=['#256bad','#10a37c','#865bc6','#df873e']
+const label=w=>'Client-'+w[0]+' / W'+w[1]
+const nav=i=>{tab=i;render()},pick=i=>{batch=i;chosen=-1;tab=0;host=worker='all';dx=dy=0;render()}
+$('#toggle').innerHTML=icon('menu');$('#toggle').onclick=()=>document.body.classList.toggle(innerWidth<=820?'mobile':'fold')
+function render(){
+ observer?.disconnect()
+ $('#side').innerHTML='<h4>运行工作台</h4>'+tabs.map((s,i)=>'<button class="'+(tab===i?'on':'')+'" onclick="nav('+i+')">'+icon(['graph','cpu','logs'][i])+s+'</button>').join('')+'<hr><h4>最近批次</h4>'+batches.map((s,i)=>'<button class="hist '+(i===batch?'on':'')+'" onclick="pick('+i+')">'+dot(colors[[1,0,3][i]])+s+'<small>'+['14:32:08　·　计算中','14:28:17　·　已完成','14:16:45　·　部分失败'][i]+'</small></button>').join('')+'<div style="margin-top:auto;padding:22px 10px 4px" class="sub">中证 500 固定池<br>500 个标的</div>'
+ const c=colors[[1,0,3][batch]]
+ $('#top').innerHTML='<div class="head"><div class="space"><div class="row"><h1>'+batches[batch]+'</h1><span class="pill" style="background:'+c+'10;color:'+c+'">'+dot(c)+['计算中','已完成','部分失败'][batch]+'</span></div><div class="row sub">'+icon('time')+['00:30','00:08','00:30'][batch]+'<button onclick="pick('+(batch===2?0:2)+')">'+(batch===2?'返回联合回测':'查看故障演练')+'</button></div></div><p>批次 #'+(128-batch)+'<span>/</span>'+[3,1,3][batch]+' 份策略<span>/</span>已完成 '+[356,67,469][batch]+' / '+totals[batch]+' 个任务<span>/</span>'+(batch===2?'1 个失败，54 个受阻':batch===1?'回测报告已生成':'合并省去 160 个重复任务')+'</p></div>'
+ $('#stage').innerHTML=''
+ if(!tab)canvas();else monitor()
+}
+function model(){
+ const ns=[[70,250,'行情读取','db',0,16],[265,250,'日收益清洗','layers',0,16],[265,72,'量价特征','fx',1,16],[460,72,'截面排名','rank',2,8],[655,72,'限额轮动','turn',2,1],[850,72,'收益匹配','pie',2,8],[1040,72,'多因子报告','report',2,1],[460,250,'公共因子','fx',0,16],[655,250,'TopK 选股','filter',1,8],[850,250,'换仓回测','turn',2,1],[1040,250,'TopK 报告','report',2,1],[460,428,'市场趋势','trend',0,1],[655,428,'攻防评分','split',1,8],[850,428,'组合回测','pie',2,1],[1040,428,'风格轮动报告','report',2,1]]
+ const pairs=[[0,1],[0,2],[2,3],[3,4],[4,5],[5,6],[1,7],[7,8],[8,9],[9,10],[1,11],[7,12],[11,12],[12,13],[13,14]]
+ if(batch===1)ns.forEach(n=>n[4]=0)
+ if(batch===2)ns.forEach((n,i)=>n[4]=i===2?3:i>2&&i<7?4:0)
+ return [ns,pairs.filter(([a,b])=>batch!==1||b<7)]
+}
+function canvas(){
+ const [ns,pairs]=model()
+ const list=batch===1?ns.slice(0,7):ns
+ if(batch===1){list[0][1]=190;list[1][1]=340;list.slice(2).forEach(n=>n[1]=190);list[1][0]=460;pairs.push([1,5])}
+ $('#stage').innerHTML='<div id="canvas"><div id="map"><svg id="wires" width="1110" height="534"></svg></div><div class="controls"><button onclick="fullscreen()">'+icon('full')+'全屏</button></div><div class="tool"><button aria-label="适应画布" onclick="fit()">'+icon('fit')+'</button><button aria-label="缩小" onclick="changeZoom(.85)">'+icon('minus')+'</button><span id="scale"></span><button aria-label="放大" onclick="changeZoom(1.18)">'+icon('plus')+'</button></div><div class="key legend">'+states.map((s,i)=>'<span>'+dot(colors[i])+s+'</span>').join('')+'</div></div><footer><div class="row"><button onclick="logs=!logs;canvas()">'+icon('logs')+'执行记录 '+(logs?'⌄':'⌃')+'</button><span class="sub">'+(batch===1?'1 个 Client　2 个 Worker':'2 个 Client　4 个 Worker')+'</span><button class="push" onclick="nav(1)">资源监控'+icon('arrow')+'</button></div><div id="log"></div></footer>'
+ if(logs)$('#log').innerHTML=table()
+ const map=$('#map'),can=$('#canvas')
+ $('#wires').innerHTML=pairs.map(([a,b])=>{
+ const [x,y]=ns[a],[u,v,,,s]=ns[b],c=s===4?'#eca74d':s===3?'#d9645d':s===2?'#bbc1ca':s===1?'#6296df':'#4cb795'
+ const h=(u-x-90)*.5
+ return '<g data-a="'+a+'" data-b="'+b+'"><path class="'+(s===1&&batch===0?'lineactive':'')+'" d="M'+(x+38)+' '+y+' C'+(x+38+h)+' '+y+' '+(u-47-h)+' '+v+' '+(u-47)+' '+v+'" fill="none" stroke="'+c+'" stroke-width="1.7"/><path fill="'+c+'" d="M'+(u-48)+' '+(v-4)+'l8 4-8 4Z"/></g>'
+ }).join('')
+ list.forEach(([x,y,title,k,s,n],i)=>{
+ const b=document.createElement('button'),count=s===0?n:s===1?[12,5,4][[2,8,12].indexOf(i)]:s===3?15:0
+ b.className='node'+(!i?' src':'');b.style.cssText='left:'+x+'px;top:'+y+'px;--c:'+colors[s];b.title=title+' · '+states[s]
+ b.innerHTML=(i?'<i class="port in"></i>':'')+(pairs.some(e=>e[0]===i)?'<i class="port"></i>':'')+'<svg viewBox="0 0 36 36" color="'+tones[k]+'" fill="currentColor">'+glyph[k]+'</svg><span class="mark">'+['✓','◕','','!','Ⅱ'][s]+'</span><span class="name">'+title+'</span><span class="desc">'+(s===3?'1 个分片失败':s===4?'上游受阻':n===1?states[s]:(i===7?'共享 · ':'')+count+' / '+n+' 分片')+'</span>'
+ b.onclick=()=>select(i);map.append(b)
+ })
+ let drag
+ can.onpointerdown=e=>{if(e.target.closest('button,.detail,.tool'))return;drag=[e.clientX-dx,e.clientY-dy];can.setPointerCapture(e.pointerId)}
+ can.onpointermove=e=>{if(drag){dx=e.clientX-drag[0];dy=e.clientY-drag[1];transform()}}
+ can.onpointerup=can.onpointercancel=()=>drag=null
+ observer?.disconnect();observer=new ResizeObserver(fit);observer.observe(can);fit()
+ if(chosen>=0)select(chosen)
+}
+function transform(){
+ const c=$('#canvas'),w=c.clientWidth-(chosen>=0&&c.clientWidth>720?330:0)
+ $('#map').style.transform='translate('+((w-1110*zoom)/2+dx)+'px,'+((c.clientHeight-534*zoom)/2+dy)+'px) scale('+zoom+')'
+ $('#scale').textContent=Math.round(zoom*100)+'%'
+}
+function fit(){
+ const c=$('#canvas'),w=c.clientWidth-(chosen>=0&&c.clientWidth>720?330:0)
+ zoom=Math.max(.78,Math.min((w-12)/1110,(c.clientHeight-55)/534,1.25));dx=dy=-12
+ if(w<1110*zoom)dx=(1110*zoom-w)/2
+ transform()
+}
+function changeZoom(n){zoom=Math.max(.56,Math.min(1.8,zoom*n));transform()}
+function fullscreen(){document.fullscreenElement?document.exitFullscreen():$('#canvas').requestFullscreen()}
+function select(i){
+ chosen=i;$('.detail')?.remove()
+ const [ns,pairs]=model(),focus=new Set([i])
+ for(const d of [0,1]){const scan=a=>pairs.filter(e=>e[d]===a).forEach(e=>{focus.add(e[1-d]);scan(e[1-d])});scan(i)}
+ document.querySelectorAll('.node').forEach((b,j)=>{b.classList.toggle('chosen',i===j);b.classList.toggle('muted',i>=0&&!focus.has(j))})
+ document.querySelectorAll('#wires g').forEach(e=>e.style.opacity=i<0||focus.has(+e.dataset.a)&&focus.has(+e.dataset.b)?1:.18)
+ fit();if(i<0)return
+ const [x,y,title,k,s,n]=ns[i]
+ const width=$('#canvas').clientWidth
+ if(width>720&&width-330<1110*zoom){dx=(555-x)*zoom;transform()}
+ const el=document.createElement('div');el.className='detail';$('#canvas').append(el)
+ el.innerHTML='<div class="space"><h3>'+title+'</h3><button class="plain" onclick="select(-1)" aria-label="关闭">'+icon('close')+'</button></div><p>'+states[s]+'　'+(n===16?'按股票分区':n===8?'按交易日期分段':'整体计算')+'</p><div class="parts"></div><div class="info"></div><h4>直接上游</h4><div id="up"></div>'
+ const done=s===1?({2:12,8:5,12:4}[i]):s===3?15:s===0?n:0
+ for(let j=1;j<=n;j++){
+ const part=document.createElement('button'),state=j<=done?0:s===1&&j>done+1?2:s
+ part.textContent=String(j).padStart(2,'0');part.style.cssText='color:'+(state===2?'#68717c':colors[state])+';background:'+colors[state]+'18'
+ part.onclick=()=>{el.querySelector('.parts .on')?.classList.remove('on');part.classList.add('on')
+ const w=i===2&&(state===1||state===3)?'A0':i===8&&state===1?'B0':i===12&&state===1?'B1':workers[(i+j)%(batch===1?2:4)]
+ $('.info').innerHTML='分片 '+part.textContent+'　'+states[state]+'<br>'+(state===4?'请检查上游失败阶段':state===2?'等待分配':label(w)+(state===3?'<br>读取行情超时，已尝试 3 次':'')+'<br><button style="margin-top:9px" onclick="inspectWorker(\''+w+'\')">查看 Worker 资源 '+icon('arrow',14)+'</button>')}
+ $('.parts').append(part);if(j===Math.min(n,done+1))part.click()
+ }
+ $('#up').innerHTML=pairs.filter(e=>e[1]===i).map(([a])=>'<button onclick="select('+a+')">'+ns[a][2]+'</button>').join(' ')||'<small>行情输入</small>'
+}
+function inspectWorker(w){host=w[0];worker=w;tab=1;render()}
+function group(){return workers.filter(w=>(batch!==1||w[0]==='A')&&(host==='all'||host===w[0])&&(worker==='all'||worker===w))}
+function done(w){return [[119,111,62,64],[35,32],[143,142,92,92]][batch][workers.indexOf(w)]}
+const end=()=>batch===1?8:30
+function sample(w,t,k){
+ const i=workers.indexOf(w),start=i>=2?12:0,z=t-start
+ if(z<0)return null
+ const f=Math.min(1,z/2),q=Math.sin(t*.64+i*4)*.14+Math.cos(t*1.74+i)*.08+Math.sin(t*3.5+i)*.04
+ if(k===0&&i===1&&t===30&&batch===0)return 1
+ if(k===0)return Math.round((62+6*i+q*100-(t===18?33:0))*f)
+ if(k===1)return Math.round(98+f*(245+i*85+q*240+Math.floor(z/6)*28))
+ if(k===2)return Math.round(done(w)*z/(end()-start))
+ return Math.round(90+i*26+q*205+(t===16?90:0))
+}
+function table(){
+ return '<div style="overflow:auto"><table><thead><tr><th>Client</th><th>Worker</th><th>最近任务</th><th>CPU</th><th>常驻内存</th><th>已完成任务</th><th>状态</th></tr></thead><tbody>'+group().map(w=>{
+ const i=workers.indexOf(w),s=batch===0?(i===1?'空闲':'执行中'):batch===2&&i===0?'失败':'已结束'
+ return '<tr><td>'+dot(palette[i])+'Client-'+w[0]+'</td><td><button onclick="inspectWorker(\''+w+'\')">Worker '+w[1]+'</button></td><td>'+(batch===1?['收益匹配','多因子报告'][i]:batch===2?['量价特征 · 16','公共因子 · 16','TopK 报告','风格轮动报告'][i]:['量价特征 · 13','公共因子 · 16','TopK 选股 · 06','攻防评分 · 05'][i])+'</td><td>'+sample(w,end(),0)+'%</td><td>'+sample(w,end(),1)+' MiB</td><td>'+done(w)+'</td><td>'+dot(s==='失败'?colors[3]:s==='执行中'?colors[1]:colors[0])+s+'</td></tr>'
+ }).join('')+'</tbody></table></div>'
+}
+const titles=['进程 CPU','常驻内存','累计完成任务','最近任务用时'],units=['%',' MiB',' 个',' ms']
+function chart(k){
+ const t=end(),from=Math.max(0,t-duration),width=540,H=160,top=25,left=44,right=522
+ const max=[120,800,batch===1?40:160,320][k],x=j=>left+(right-left)*(j-from)/(t-from),y=v=>top+H-H*v/max
+ let svg=''
+ for(let i=0;i<=4;i++){
+ const v=i*max/4
+ svg+='<path d="M44 '+y(v)+'H522" stroke="#e9ebee"/><text x="36" y="'+(y(v)+4)+'" text-anchor="end">'+v+'</text>'
+ }
+ for(let i=0;i<=5;i++){const j=from+(t-from)*i/5;svg+='<text x="'+x(j)+'" y="205" text-anchor="middle">'+Number(j.toFixed(1))+'s</text>'}
+ if(from<12&&t>12&&host!=='A')svg+='<path d="M'+x(12)+' 21V185" stroke="#9ca3ad" stroke-dasharray="3 3"/><text x="'+(x(12)+5)+'" y="14">Client-B 加入</text>'
+ let legend='',defs=''
+ for(const w of group()){
+ const c=palette[workers.indexOf(w)],id='grad'+w+k
+ legend+='<span>'+dot(c)+w[0]+' / W'+w[1]+'</span>'
+ defs+='<linearGradient id="'+id+'" x2="0" y2="1"><stop stop-color="'+c+'" stop-opacity=".12"/><stop offset="1" stop-color="'+c+'" stop-opacity=".01"/></linearGradient>'
+ const pts=[]
+ for(let j=from;j<=t;j++){const v=sample(w,j,k);if(v!==null)pts.push([x(j),y(v)])}
+ const p='M'+pts.join(' L')
+ svg+='<path d="'+p+' V185 H'+pts[0][0]+' Z" fill="url(#'+id+')"/><path d="'+p+'" fill="none" stroke="'+c+'" stroke-linejoin="round" stroke-width="1.7"/><circle cx="522" cy="'+pts.at(-1)[1]+'" r="2.7" fill="'+c+'"/>'
+ }
+ return '<div class="panel"><div class="space"><h3>'+titles[k]+' <small>('+units[k].trim()+')</small></h3><div class="legend">'+legend+'</div></div><div class="plot"><svg data-k="'+k+'" viewBox="0 0 540 214" font-size="11.5" fill="#747b83" preserveAspectRatio="none"><defs>'+defs+'</defs>'+svg+'<path class="cross" stroke="#68727c" stroke-dasharray="3 3"/></svg><div class="hint" hidden></div></div></div>'
+}
+function monitor(){
+ const ids=group(),avg=k=>Math.round(ids.reduce((v,w)=>v+sample(w,end(),k),0)/ids.length)
+ const values=[avg(0)+'%',avg(1)+' MiB',ids.reduce((v,w)=>v+done(w),0),avg(3)+' ms']
+ const keys=['平均进程 CPU','平均常驻内存','已完成任务','最近任务平均用时']
+ const opts=(a,v)=>a.map(([key,text])=>'<option value="'+key+'" '+(key===v?'selected':'')+'>'+text+'</option>').join('')
+ $('#stage').innerHTML='<div id="monitor"><div class="space filters"><div class="row"><select aria-label="选择客户端" onchange="host=this.value;worker=\'all\';monitor()">'+opts([['all','全部 Client'],['A','Client-A'],...batch===1?[]:[['B','Client-B']]],host)+'</select><select aria-label="选择进程" onchange="worker=this.value;monitor()">'+opts([['all','全部 Worker'],...workers.filter(w=>(batch===1?w[0]==='A':true)&&(host==="all"||w[0]===host)).map(w=>[w,label(w)])],worker)+'</select></div><div class="row">'+(tab===1&&batch!==1?'<select aria-label="时间范围" onchange="duration=+this.value;monitor()">'+opts([[30,'完整批次'],[15,'最近 15 秒'],[10,'最近 10 秒']],duration)+'</select>':'')+'<button onclick="host=worker=\'all\';duration=30;metric=0;monitor()">'+icon('refresh',14)+'重置</button></div></div>'+(tab===1?'<div class="metrics">'+keys.map((s,i)=>'<button class="'+(metric===i?'on':'')+'" onclick="metric='+i+';monitor()">'+s+'<strong>'+values[i]+'</strong></button>').join('')+'</div><div class="charts">'+chart(metric)+chart(metric===0?1:metric===1?0:metric===2?3:2)+'</div>':'')+'<div class="panel"><div class="space"><h3>Worker 执行明细</h3><span class="sub">'+ids.length+' 个进程</span></div>'+table()+'</div><p class="sub" style="margin-top:12px">模拟采样数据，CPU 按单核 100% 计算。每条曲线对应一个 Worker，空白区间表示尚未采样。</p></div>'
+ document.querySelectorAll('.plot svg').forEach(el=>{
+ const hint=el.nextElementSibling,cr=el.querySelector('.cross'),k=+el.dataset.k,from=Math.max(0,end()-duration)
+ el.onpointermove=e=>{
+ const r=el.getBoundingClientRect(),j=Math.round(from+Math.min(1,Math.max(0,((e.clientX-r.left)/r.width*540-44)/478))*(end()-from)),x=44+478*(j-from)/(end()-from)
+ cr.setAttribute('d','M'+x+' 24V185');hint.hidden=false;hint.style.top='22px';hint.style.left=Math.max(0,Math.min(r.width-148,x*r.width/540+15))+'px'
+ hint.innerHTML='第 '+j+' 秒'+ids.map(w=>'<br>'+dot(palette[workers.indexOf(w)])+w[0]+' / W'+w[1]+'　'+(sample(w,j,k)===null?'未加入':sample(w,j,k)+units[k])).join('')
+ }
+ el.onpointerleave=()=>{hint.hidden=true;cr.removeAttribute('d')}
+ })
+}
+render()
+</script></html>

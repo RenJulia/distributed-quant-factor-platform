@@ -7,12 +7,13 @@ from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 
+from quant.client.resources import sample_processes
 from quant.common.logs import DailyLog, configure
-from quant.common.network import MAX_BODY, create_app
+from quant.master.http_server import MAX_BODY, create_app
 from quant.data import repository as repo
 from quant.master import research
 from quant.web.presentation import run_view
@@ -29,6 +30,23 @@ class ClientStartupTests(TestCase):
                            MASTER_URL=self.master, DB_HOST="127.0.0.1", DB_PORT="43317",
                            WORKER_CAPACITY="2", RESERVE_MB="256", SSH_MASTER_PORT="8767",
                            SSH_DB_PORT="33317")
+
+    def test_worker_samples_reset_cpu_baseline_on_restart(self):
+        processes = {}
+        child = Mock(pid=123)
+        with patch("quant.client.resources.psutil.Process") as lookup:
+            process = lookup.return_value
+            process.pid = child.pid
+            process.cpu_percent.side_effect = [0, 152.5, 0]
+            process.memory_info.return_value.rss = 8192
+            self.assertEqual(sample_processes({0: child}, processes), [])
+            self.assertEqual(sample_processes({0: child}, processes),
+                             [dict(slot=0, pid=123, cpu=152.5, rss=8192)])
+            child.pid = 456
+            self.assertEqual(sample_processes({0: child}, processes), [])
+            lookup.assert_called_with(456)
+            self.assertEqual(sample_processes({}, processes), [])
+            self.assertEqual(processes, {})
 
     def test_initial_config_never_overwrites_local_file(self):
         with self.assertRaises(SystemExit):
@@ -74,7 +92,7 @@ class ClientStartupTests(TestCase):
 class NetworkTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         with patch.dict("os.environ", QUANT_TOKEN="test-secret"):
-            app = create_app(lease=17)
+            self.app = app = create_app(lease=17)
         self.client = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
             base_url="http://test", headers={"Authorization": "Bearer test-secret"})
@@ -82,13 +100,13 @@ class NetworkTests(IsolatedAsyncioTestCase):
 
     async def test_workspace_and_api_authentication(self):
         self.client.headers.clear()
-        for path in ("/", "/research.js", "/cytoscape.js", "/docs", "/openapi.json"):
+        for path in ("/", "/research.js", "/monitor.js", "/workspace.js", "/workspace.css", "/cytoscape.js", "/docs", "/openapi.json"):
             response = await self.client.get(path)
             self.assertEqual(response.status_code, 200, path)
             self.assertEqual(response.headers["cache-control"], "no-store")
         spec = response.json()
-        self.assertEqual(sum(len(route) for route in spec["paths"].values()), 12)
-        for path in ("/runs", "/datasets", "/stock-examples", "/runs/abc"):
+        self.assertEqual(sum(len(route) for route in spec["paths"].values()), 13)
+        for path in ("/runs", "/datasets", "/stock-examples", "/runs/abc", "/runs/abc/samples"):
             response = await self.client.get(path)
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.json(), {"error": "令牌无效"})
@@ -97,6 +115,19 @@ class NetworkTests(IsolatedAsyncioTestCase):
                                               headers={"Authorization":"Bearer wrong"})
             self.assertEqual(response.status_code, 401)
             submit.assert_not_called()
+
+    async def test_worker_telemetry(self):
+        body = dict(host="demo", samples=[dict(pid=100, slot=1, cpu=123.5, rss=1024)])
+        with patch.object(repo, "record_samples") as save:
+            response = await self.client.post("/research/samples", json=body)
+            self.assertEqual(response.status_code, 200)
+            save.assert_called_once_with({"demo/1-100": (123.5, 1024)})
+            body["samples"][0]["rss"] = -1
+            self.assertGreaterEqual((await self.client.post("/research/samples", json=body)).status_code, 400)
+            save.assert_called_once()
+        with patch.object(repo, "worker_samples", return_value=[]) as fetch:
+            self.assertEqual((await self.client.get("/runs/abc/samples")).json(), [])
+            fetch.assert_called_once_with("abc")
 
     async def test_preview_submit_resume_and_detail(self):
         data = {"dataset":"sample","strategies":[{"source":"my code","params":{"top":30}}]}
@@ -129,28 +160,43 @@ class NetworkTests(IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 400)
             self.assertNotIn("private", response.text)
 
+    async def test_master_recovers_without_clients(self):
+        import asyncio
+        with (patch.object(repo, "init_monitoring") as init_monitoring,
+              patch.object(repo, "active_runs", return_value=["r"]),
+              patch.object(repo, "recover_and_measure", return_value={"n":3,"ready":2}) as recover):
+            async with self.app.router.lifespan_context(self.app):
+                for _ in range(100):
+                    if self.app.state.demand["ready"]:
+                        break
+                    await asyncio.sleep(.01)
+                response = await self.client.get("/research/demand")
+                self.assertEqual(response.json(), {"demand":3,"ready":2})
+                init_monitoring.assert_called_once_with()
+                recover.assert_any_call("r")
+
     async def test_host_and_claim(self):
-        with patch.object(research,"register") as register, patch.object(research,"demand",return_value={"ready":2}):
-            response = await self.client.post("/research/hosts",json={"host":"a","slots":3,"memory":500})
-            register.assert_called_once_with("a",3,500)
-            self.assertEqual(response.json(),{"ready":2})
+        self.assertEqual((await self.client.post("/research/hosts",json={})).status_code, 404)
         with patch.object(research,"claim",return_value={"status":"wait"}) as claim:
-            response = await self.client.post("/research/claim",json={"host":"a","worker":"w","slot":0,"memory":50})
-            claim.assert_called_once_with("a","w",0,50,17)
+            response = await self.client.post("/research/claim",json={"host":"a","worker":"w","slot":0,"slots":3,"memory":50})
+            claim.assert_called_once_with("a","w",0,50,17,3)
             self.assertEqual(response.json(),{"status":"wait"})
 
     async def test_lease_conflicts_and_error_categories(self):
         key = {"run":"r","name":"task","token":"lease"}
         with patch.object(repo,"update",return_value=False) as update:
             response = await self.client.post("/beat",json=key)
+            self.assertEqual(response.status_code, 404)
+            update.assert_not_called()
+            with self.assertLogs(level="WARNING"):
+                response = await self.client.post("/error",json=key)
             self.assertEqual((response.status_code,response.json()), (409, {"ok":False}))
-            update.assert_called_once_with("r","task","lease","beat",17)
             for category,action in [("database","database_error"), ("","error")]:
                 update.return_value = True
                 with self.assertLogs(level="WARNING"):
                     response = await self.client.post("/error",json=dict(key,category=category,error="failure"))
                 self.assertEqual(response.json(), {"ok":True})
-                update.assert_called_with("r","task","lease",action,17,"failure")
+                update.assert_called_with("r","task","lease",action,"failure")
 
 
 class ServiceLogs(TestCase):
@@ -203,7 +249,12 @@ class ServiceLogs(TestCase):
                     error_text="private stack", token="private lease")
         data = dict(tasks=[task], edges=[], strategies=["策略"])
         self.assertNotIn("execution", run_view(data))
-        view = run_view(dict(data, results={}, hosts=[dict(host="node-a",slots=3,memory_mb=50)]))
+        view = run_view(dict(data, results={}, elapsed_seconds=2.5, hosts=[dict(host="node-a",slots=3,memory_mb=50)]))
+        self.assertEqual(view["elapsed_seconds"], 2.5)
         self.assertEqual(view["execution"]["stage"],
                          dict(host="node-a",slot=2,pid=900,attempts=3,reason="计算失败"))
         self.assertNotIn("private", str(view))
+        task["error_text"] = "Worker lease expired"
+        for state, reason in [("failed", "任务执行超时"), ("ready", "任务超时，等待重试")]:
+            task["state"] = state
+            self.assertEqual(run_view(dict(data, results={}, hosts=[]))["execution"]["stage"]["reason"], reason)

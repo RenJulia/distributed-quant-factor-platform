@@ -1,5 +1,4 @@
 """Claim over HTTP, read inputs and commit outputs through the shared database."""
-from contextlib import contextmanager
 import logging
 import os
 import threading
@@ -9,8 +8,8 @@ from urllib.error import HTTPError, URLError
 from pymysql import InterfaceError, MySQLError, OperationalError
 
 from ..data import repository as repo
-from .launcher import available_mb
-from ..common.http_client import request
+from .resources import available_mb, capacity
+from .http_client import request
 from ..common.strategy_loader import strategy
 from ..common.workflow import run_stage
 from ..common.tasks import TaskAssignment, TaskLease
@@ -20,33 +19,9 @@ class LeaseLost(Exception):
     pass
 
 
-@contextmanager
-def heartbeats(url, key, lease):
-    stop = threading.Event()
-
-    def heartbeat():
-        # 每隔租约时长的三分之一发送心跳请求
-        while not stop.wait(lease/3):
-            try:
-                request(url,"beat",key)
-            except HTTPError as e:
-                logging.warning("续租失败 run=%s task=%s http=%s", key["run"], key["name"], e.code)
-                if e.code==409:
-                    return
-            except (OSError,TimeoutError):
-                logging.warning("续租连接异常 run=%s task=%s", key["run"], key["name"])
-
-    thread = threading.Thread(target=heartbeat,daemon=True)
-    thread.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        thread.join()
-
-
 def work(url, host, slot):
     worker = f"{host}/{slot}-{os.getpid()}"
+    slots = capacity()
     logging.info("启动 worker=%s", worker)
     while True:
         try:
@@ -56,14 +31,21 @@ def work(url, host, slot):
             if memory == 0:
                 sleep(.7)
                 continue
-            reply = request(url,"research/claim",{"host":host,"worker":worker,"slot":slot,"memory":memory})
+            reply = request(url,"research/claim",{"host":host,"worker":worker,"slot":slot,"slots":slots,"memory":memory})
             if reply["status"] == "wait":
                 sleep(.7)
                 continue
             task = TaskAssignment.from_reply(reply, memory)
             logging.info("领取任务 run=%s task=%s worker=%s attempt=%s", task.lease.run_id,
                          task.lease.task_name, worker, reply.get("attempts", "?"))
-            execute(url, host, task)
+            # 一次性本地超时保护。卡住的进程退出后，Launcher 可补齐该槽位。
+            timer = threading.Timer(task.lease_seconds, os._exit, args=(124,))
+            timer.start()
+            try:
+                execute(url, host, task)
+            finally:
+                timer.cancel()
+                timer.join()
         except LeaseLost:
             continue
         except HTTPError as exc:
@@ -115,18 +97,17 @@ def _db_call(host, lease, operation, *args):
 def execute(url, host, task: TaskAssignment):
     lease = task.lease
     key = {"run":lease.run_id, "name":lease.task_name, "token":lease.token}
-    with heartbeats(url, key, task.lease_seconds):
-        try:
-            _run_task(host, task)
-        except LeaseLost:
-            logging.warning("租约已失效 run=%s task=%s", lease.run_id, lease.task_name)
-            raise
-        except DatabaseFailure as exc:
-            # 由 Master 校验租约。已提交的任务不会被改回失败。
-            request(url, "error", dict(key, category="database", error=str(exc)))
-        except Exception as exc:
-            logging.exception("计算失败 run=%s task=%s", lease.run_id, lease.task_name)
-            request(url, "error", dict(key,error=str(exc)))
+    try:
+        _run_task(host, task)
+    except LeaseLost:
+        logging.warning("租约已失效 run=%s task=%s", lease.run_id, lease.task_name)
+        raise
+    except DatabaseFailure as exc:
+        # 由 Master 校验租约。已提交的任务不会被改回失败。
+        request(url, "error", dict(key, category="database", error=str(exc)))
+    except Exception as exc:
+        logging.exception("计算失败 run=%s task=%s", lease.run_id, lease.task_name)
+        request(url, "error", dict(key,error=str(exc)))
 
 
 def _run_task(host, task):

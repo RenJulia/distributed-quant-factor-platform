@@ -46,7 +46,7 @@ def init():
             c.execute("SHOW COLUMNS FROM runs")
             if not {"dataset_version", "date_ranges"} <= {row["Field"] for row in c}:
                 raise RuntimeError("旧版数据库需要先迁移，请勿直接初始化")
-        for schema in ("schema.sql", "research.sql"):
+        for schema in ("schema.sql", "research.sql", "monitoring.sql"):
             for stmt in Path(__file__).with_name(schema).read_text().split(";"):
                 if stmt.strip():
                     c.execute(stmt)
@@ -66,15 +66,13 @@ ACTIVE_LEASE = "run_id=%s AND name=%s AND token=%s AND state='running' AND expir
 
 
 # 更新worker状态
-def update(run,name,token,action,lease,error=""):
+def update(run,name,token,action,error=""):
     with transaction() as c:
-        # Claim, completion and renewal acquire their locks in identical order.
+        # Claim, completion and error reporting acquire their locks in identical order.
         lock_run(c, run)
         where = " WHERE " + ACTIVE_LEASE
         key = (run,name,token)
-        if action=="beat":
-            c.execute("UPDATE tasks SET expires=TIMESTAMPADD(SECOND,%s,NOW(6))"+where,(lease,*key))
-        elif action=="database_error":
+        if action=="database_error":
             # 数据库操作已独立处理，撤销本次领取计数，不再重新执行策略。
             c.execute("""UPDATE tasks SET state='failed',attempts=attempts-1,
                          error_text=%s,token=NULL""" + where, (error[:500], *key))
@@ -88,7 +86,13 @@ def update(run,name,token,action,lease,error=""):
 def runs():
     with transaction() as c:
         c.execute("""SELECT r.id,r.dataset,d.source,d.stocks,CAST(d.asof_date AS CHAR) asof_date,
-            CAST(r.created AS CHAR) created FROM runs r JOIN datasets d ON r.dataset=d.id
+            CAST(r.created AS CHAR) created,
+            (SELECT title FROM research_selections WHERE run_id=r.id AND selection_no=0) title,
+            (SELECT COUNT(*) FROM research_selections WHERE run_id=r.id) strategy_count,
+            CASE WHEN r.finished IS NULL THEN 'running'
+                 WHEN EXISTS(SELECT 1 FROM tasks WHERE run_id=r.id AND state='failed') THEN 'failed'
+                 ELSE 'done' END state
+            FROM runs r JOIN datasets d ON r.dataset=d.id
             ORDER BY r.created DESC LIMIT 50""")
         return c.fetchall()
 
@@ -172,20 +176,12 @@ def create_research_run(run, dataset, definitions, nodes, order, edges, *, reuse
             c.executemany("UPDATE tasks SET state='done',result=%s WHERE run_id=%s AND name=%s",
                           [(encode(value),run,name) for name,value in reused.items()])
 
-# 记录机器容量
-def register_host(host, slots, memory):
-    with transaction() as c:
-        c.execute("""INSERT INTO research_hosts VALUES (%s,%s,%s,NOW(6))
-                     ON DUPLICATE KEY UPDATE memory_mb=%s,slots=%s,seen=NOW(6)""",
-                  (host,memory,slots,memory,slots))
-
-
 def _recover(c, run):
     c.execute("""UPDATE tasks SET state=IF(attempts>=3,'failed','pending'),token=NULL,
                  error_text='Worker lease expired' WHERE run_id=%s AND state='running'
                  AND expires<=NOW(6)""", (run,))
     if c.rowcount:
-        logging.warning("租约到期 run=%s tasks=%s", run, c.rowcount)
+        logging.warning("任务执行超时 run=%s tasks=%s", run, c.rowcount)
     while c.execute("""UPDATE tasks t JOIN edges e ON e.run_id=t.run_id AND e.child=t.name
         JOIN tasks p ON p.run_id=e.run_id AND p.name=e.parent
         SET t.state='blocked',t.error_text='上游任务未成功'
@@ -217,12 +213,15 @@ def recover_and_measure(run):
         return c.fetchone()
 
 
-def claim_candidates(host, slot):
+def claim_candidates(host, slots, memory):
+    # 领取时使用本次资源快照。没有活动批次时不写机器表。
     with transaction() as c:
-        c.execute("""SELECT memory_mb FROM research_hosts WHERE host=%s AND slots>%s
-                     AND seen>NOW(6)-INTERVAL 10 SECOND""", (host,slot))
-        capacity = c.fetchone()
-        return (capacity["memory_mb"], _active_runs(c)) if capacity else (None, [])
+        runs = _active_runs(c)
+        if runs:
+            c.execute("""INSERT INTO research_hosts VALUES (%s,%s,%s,NOW(6))
+                         ON DUPLICATE KEY UPDATE memory_mb=%s,slots=%s,seen=NOW(6)""",
+                      (host,memory,slots,memory,slots))
+        return runs
 
 
 def claim_task(run, host, worker, memory, lease_seconds, token):
@@ -308,8 +307,11 @@ def reject_task(lease: TaskLease, host, budget_mb, reason):
 
 def research_snapshot(run):
     with transaction() as c:
-        c.execute("SELECT title FROM research_selections WHERE run_id=%s ORDER BY selection_no", (run,))
-        titles = [row["title"] for row in c]
+        c.execute("""SELECT s.title, TIMESTAMPDIFF(MICROSECOND,r.created,COALESCE(r.finished,NOW(6))) elapsed_us
+                     FROM research_selections s JOIN runs r ON s.run_id=r.id
+                     WHERE s.run_id=%s ORDER BY s.selection_no""", (run,))
+        selections = list(c)
+        titles = [row["title"] for row in selections]
         if not titles:
             return None
         c.execute("SELECT stage_id,label,uses_json,split_by FROM research_stages WHERE run_id=%s", (run,))
@@ -336,5 +338,36 @@ def research_snapshot(run):
         node["stage_label"], node["uses"], node["split_by"] = stages[node["kind"]]
     return {
         "tasks": nodes, "edges": edges, "results": results, "strategies": titles,
+        "elapsed_seconds": selections[0]["elapsed_us"] / 1_000_000,
         "no_capacity": no_capacity, "hosts_online": bool(hosts), "hosts": hosts,
     }
+
+
+def init_monitoring():
+    """Add the optional time series on existing workbench databases."""
+    with transaction() as c:
+        c.execute(Path(__file__).with_name("monitoring.sql").read_text())
+
+
+def record_samples(samples):
+    """Attribute a process sample only to active runs with assignments on this worker."""
+    with transaction() as c:
+        # Read without locking the scheduler's task rows. Use the same DB clock as runs.created.
+        c.execute("""SELECT t.run_id,t.worker,NOW(6) sampled,
+                     SUM(t.state='done') completed,SUM(t.state='running') busy
+                     FROM runs r JOIN tasks t ON t.run_id=r.id
+                     WHERE r.finished IS NULL AND BINARY t.worker IN %s
+                     GROUP BY t.run_id,t.worker""", (tuple(samples),))
+        rows = [(r["run_id"], r["sampled"], r["worker"], *samples[r["worker"]],
+                 r["completed"], r["busy"]) for r in c]
+        if rows:
+            c.executemany("""INSERT INTO worker_samples(run_id,sampled,worker,cpu,rss,completed,busy)
+                             VALUES (%s,%s,%s,%s,%s,%s,%s)""", rows)
+
+
+def worker_samples(run):
+    with transaction() as c:
+        c.execute("""SELECT s.worker, TIMESTAMPDIFF(MICROSECOND,r.created,s.sampled) DIV 1000 ms,
+                     s.cpu,s.rss,s.completed,s.busy FROM worker_samples s JOIN runs r ON r.id=s.run_id
+                     WHERE s.run_id=%s ORDER BY s.sampled DESC,s.worker LIMIT 12000""", (run,))
+        return list(reversed(c.fetchall()))

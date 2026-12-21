@@ -34,13 +34,12 @@ textarea{font-family:monospace;resize:vertical}
 #error{width:100%}
 #submit-status{margin-top:12px}
 .muted,small,.hint,#meta,.strategy-card summary span{font-size:14px;color:var(--muted);font-weight:400}
-#submit-research{display:grid;grid-template-columns:minmax(285px,32%) minmax(0,1fr);gap:20px;align-items:start}
 aside{min-width:0}
 .step,.badge,.chip{display:inline-block;background:var(--soft);color:var(--teal);padding:3px 10px;border-radius:7px;font-size:13px;font-weight:600}
 .step{margin-right:9px}
 #datasets,#example-group,#demo-strategy{width:100%}
 #open-fields{margin-top:10px;border:0;padding:3px 0;color:var(--teal)}
-#field-list td:first-child{font:600 14px ui-monospace,monospace;color:#175a58}
+#field-list td:first-child{font:600 14px ui-monospace,monospace;color:#363e49}
 #field-list th{position:sticky;top:0}
 #field-list td:nth-child(2){white-space:nowrap}
 #field-search{flex:1;min-width:155px}
@@ -49,8 +48,6 @@ aside{min-width:0}
 #drop{display:grid;justify-items:center;gap:5px;margin:16px 0 10px;border:1.5px dashed #86b7b2;background:#f4fbfa;border-radius:12px;padding:23px 8px;color:var(--teal);cursor:pointer}
 #drop:hover,#drop.over,#drop:focus-within{background:var(--soft);border-color:var(--teal)}
 #strategy-files{position:absolute;width:1px;height:1px;opacity:0;padding:0}
-.template{display:grid;gap:2px;width:100%;white-space:normal;text-align:left;padding:12px;background:#f7f9fb;border:0;margin:10px 0}
-.template b{float:right;color:var(--teal)}
 summary{color:var(--teal);overflow-wrap:anywhere}
 .guide{margin-top:16px}
 .guide p,.guide ol,dialog p{margin:10px 0}
@@ -60,10 +57,6 @@ code{overflow-wrap:anywhere}
 #empty{display:grid;justify-items:center;text-align:center;gap:10px;padding:74px 0;background:linear-gradient(#fff,#f8fafc);border-radius:12px}
 #empty svg{margin-bottom:8px}
 .strategy-card{position:relative;border:1px solid var(--line);border-radius:12px;margin-top:14px;overflow:hidden}
-.strategy-card summary{padding:14px 72px 14px 16px;color:var(--ink)}
-.strategy-card summary span{margin-left:12px}
-.strategy-card[open] summary{background:#f6f9fb}
-.remove{position:absolute;right:10px;top:9px;border:0;background:none;color:#985049;font-size:14px;padding:6px 8px}
 .params-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px}
 .params-grid input,textarea{width:100%}
 .visual-params,.json-params{padding:16px;font-size:14px}
@@ -98,16 +91,16 @@ dialog::backdrop{background:#14283d66}
 .guide-page details{border-bottom:1px solid var(--line);padding:13px 0}
 .guide-page summary{color:var(--ink)}
 .guide-page li{margin:14px 0}
-.guide-page code{background:#eff5f6;color:#175a58;padding:2px 4px;border-radius:4px}
-.guide-page pre{overflow:auto;background:#14283d;color:#edf6ff;padding:15px;border-radius:10px;font:14px/1.7 ui-monospace,monospace;tab-size:4}
+.guide-page code{background:#f1f3f6;color:#364151;padding:2px 4px;border-radius:4px}
+.guide-page pre{overflow:auto;background:#20242c;color:#f0f3f8;padding:15px;border-radius:10px;font:14px/1.7 ui-monospace,monospace;tab-size:4}
 #guide-code span{display:block;min-width:max-content;padding:0 10px;border-left:3px solid transparent}
 #guide-code{padding:14px 0;display:grid;grid-template-columns:minmax(max-content,1fr)}
-#guide-code .chosen{background:#22505a;color:#b6ffdf;border-color:#65e8c5}
+#guide-code .chosen{background:#334465;color:#fff;border-color:#84adff}
 .flow-map,.flow-map div{display:flex;align-items:center;justify-content:center;gap:10px}
 .flow-map{background:#f3f7fa;border-radius:12px;padding:16px;margin:16px 0;color:var(--teal)}
 .flow-map div{flex-direction:column;gap:6px}
 .flow-map button[aria-pressed=true]{color:white;background:var(--teal);border-color:var(--teal)}
-#step-note{padding:14px 18px;background:var(--soft);color:#154c47;border-radius:10px;margin-bottom:20px}
+#step-note{padding:14px 18px;background:var(--soft);color:#343b46;border-radius:10px;margin-bottom:20px}
 #step-note p{margin:4px 0}
 #function-search{flex:1;min-width:min(280px,100%)}
 #function-list summary code{margin-left:10px}
@@ -147,80 +140,79 @@ dialog::backdrop{background:#14283d66}
 .node-detail.hint{margin:0;padding:8px 12px;overflow-wrap:anywhere}
 
 @media(max-width:850px){
- #submit-research{grid-template-columns:1fr}
  #empty{padding:26px 0}
  #editor,section,.panel,dialog{padding:15px}
- .strategy-card summary span{display:block;margin-left:18px}
  #token{width: min(55vw,210px)}
  .toolbar{gap:8px}
 }
-#machines{display:grid;gap:14px;margin:16px 0 20px}
-.machine{border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.machine .row{padding:12px 14px;overflow-wrap:anywhere}
-.machine td:first-child{white-space:nowrap}
-.machine tr:last-child td{border:0}
-.machine progress{display:block;width:115px;margin:4px 0;height:6px}
 #execution-log th{position:sticky;top:0}
 #execution-log{margin:12px 0}
 #execution-log td{min-width:80px}
 #execution-log td:nth-child(2){min-width:130px}
-#execution-log tr[data-state=failed]{background:#fff0ed}
-#execution-log tr[data-state=running]{background:#eaf5ff}
-#execution-log tr[data-state=blocked]{background:#fff7e9}
 #execution-filters{margin-top:12px}
-.shards{display:grid;grid-template-columns:repeat(auto-fit,minmax(119px,1fr));gap:7px;margin:10px 0}
-.shards button{white-space:normal;font-size:13px;line-height:1.5;border:2px solid transparent;padding:7px 4px}
-.shards button[aria-pressed=true]{border-color:#176c5e}
 .node-detail.hint{padding:14px;color:var(--ink);border-top:1px solid var(--line)}
-.shard-info{background:#f4f7fa;padding:10px;border-radius:8px;line-height:1.8}
 #resume-dialog{width:min(760px,96vw)}
 #resume-files label{border-top:1px solid var(--line);padding:10px 0}
 #resume-files select,#resume-files input{font-size:14px;max-width:100%}
 #resume-error{color:#ab382b}
+
+#reports :is(.hint,.muted,#meta,.stage-counts,.graph-summary,.legend li,td,th){font-size:15px}
+#run-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}
+#run-stats:not(:empty){margin:18px 0 4px}
+#run-stats div{background:#f1f7f6;border-radius:10px;padding:12px 18px;color:#476560}
+#run-stats strong{display:block;color:#143e3a;font-size:24px;font-variant-numeric:tabular-nums}
+.graph-heading{padding:14px 16px 0}
+.graph-controls{flex-wrap:wrap}
+.graph-fold{color:#fff;background:#166d62}
+.graph-body{display:flex;border-block:1px solid var(--line)}
+.graph-frame{position:relative;flex:1;min-width:0}
+.graph-panel .graph-canvas{height:clamp(400px,60vh,730px);background:radial-gradient(#dfe8ef .9px,transparent 1px) 0 0/20px 20px,#f8fbfd}
+.navigator{position:absolute;bottom:10px;right:10px;width:min(165px,28%);background:#fffe;border:1px solid #b4cad6;border-radius:8px;cursor:crosshair}
+.graph-body .node-detail{width:clamp(304px,32%,430px);max-height:clamp(400px,60vh,730px);overflow:auto;border:0;border-left:1px solid var(--line)}
+.node-detail button.close-detail{float:right;min-height:30px;padding:2px 10px}
+.graph-tip,.graph-panel .stage-counts{font-size:15px;color:#436077;padding:10px 16px;margin:0}
+.graph-panel:fullscreen .node-detail{max-height:78vh}
+@media(max-width:850px){
+ #run-stats{grid-template-columns:repeat(2,1fr)}
+ .graph-body{display:block}
+ .graph-body .node-detail{width:100%;max-height:340px;border-top:1px solid var(--line)}
+}
+.graph-panel .graph-canvas{cursor:grab}
+.graph-panel .graph-canvas:active{cursor:grabbing}
 </style>
+<link rel="stylesheet" href="/workspace.css">
 <main>
 <header>
-<div class="brand"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#007567"/><path d="M9 28V18M20 28V10M31 28V15" stroke="#fff" stroke-width="4" stroke-linecap="round"/><circle cx="9" cy="11" r="2.5" fill="#91ecd6"/></svg><h1>策略研究工作台</h1></div>
-<form id="connection" class="toolbar"><span id="connected" class="badge" hidden>已连接</span><input id="token" type="password" aria-label="访问令牌" placeholder="输入访问令牌" autocomplete="off" required><button id="connect">连接平台</button></form>
+<div class="brand"><button id="collapse" aria-label="切换侧栏" data-icon="menu"></button><b class="logo">∕∕</b><b>Quant</b><span>策略研究工作台</span><span id="crumb">新建计算</span></div>
+<form id="connection" class="toolbar"><input type="hidden" name="username" autocomplete="username" value="Quant"><span id="connected" hidden>已连接</span><input id="token" name="password" type="password" aria-label="访问令牌" placeholder="输入访问令牌" autocomplete="current-password" required><button id="connect">连接平台</button></form>
 <p id="error" role="alert"></p>
 </header>
-<nav><button id="edit-tab" aria-current="true">新建计算</button><button id="report-tab">进度与报告</button></nav>
+<div class="shell">
+<nav id="side" aria-label="运行工作台">
+<button id="edit-tab" data-icon="plus" aria-current="true">新建计算</button>
+<small>运行工作台</small>
+<button id="report-tab" data-section="topology" data-icon="graph">计算画布</button>
+<button data-section="monitor" data-icon="cpu">资源监控</button>
+<button data-section="execution" data-icon="logs">任务明细</button>
+<button data-section="results" data-icon="report">回测报告</button>
+<small>最近批次</small><div id="recent"></div>
+</nav>
+<div id="workspace">
 <form id="submit-research">
-<aside>
-<div class="panel">
-<h2><span class="step">01</span>选择行情</h2>
+<div class="row"><div><h1>新建计算</h1><p class="muted">同一批次使用一份行情，可添加最多 8 份策略配置。</p></div>
+<div class="toolbar"><button type="button" id="open-guide">编写指南</button><button id="download-custom" type="button">↓　下载模板</button></div></div>
+<div class="market toolbar"><i id="db-icon"></i><b>回测行情</b>
 <select id="datasets" aria-label="行情数据集" required><option value="">请先连接平台</option></select>
-<button type="button" id="open-fields" disabled>查看行情数据字典 →</button>
-<small id="market-note" class="muted" hidden></small>
-</div>
-<div class="panel">
-<h2><span class="step">02</span>添加策略</h2>
+
+<small id="market-note" hidden></small><button type="button" id="open-fields" disabled>查看字段字典 →</button></div>
+<div class="cols">
+<div><div class="row"><h3>策略文件 <small id="count">0 / 8</small></h3><button type="button" id="examples-open">＋ 载入示例</button></div>
 <label id="drop"><input id="strategy-files" type="file" multiple accept=".py">
 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
-选择文件或拖到这里<small>可信 .py 文件 · 每份 ≤ 256 KiB</small></label>
-<select id="example-group" aria-label="示例策略分类">
-<option value="stock">带子任务 · 5 份因子与轮换策略</option>
-<option value="independent">独立策略 · 3 份独立回测</option>
-</select>
-<button type="button" id="demo-strategy" disabled>载入示例策略</button>
-</div>
-<div class="panel">
-<h3>策略说明</h3>
-<p class="muted">每份策略只需一个 .py 文件。</p>
-<button class="template" id="download-custom" type="button">
-<span>下载标准策略模板<b>↓ .py</b></span>
-<small>可直接运行。示范如何并行计算动量和波动率，再合并结果。</small>
-</button>
-<button type="button" id="open-guide">策略编写指南与公共函数库</button>
-<details class="guide"><summary>更多示例</summary>
-<button class="template" id="download-template" type="button">
-<span>因子选股示例<b>↓ .py</b></span>
-<small>沿用现成的选股和回测流程，只需调整因子权重和参数。</small>
-</button></details>
-</div>
-</aside>
-<div class="panel" id="editor">
-<div class="row"><h2><span class="step">03</span>设置参数</h2><span class="badge" id="count">0 / 8 份文件</span></div>
+拖入 Python 文件，或选择文件<small>可信 .py 文件 · 每份 ≤ 256 KiB</small></label>
+
+<div id="files"></div></div>
+<div id="editor"><div class="row"><h3>策略参数</h3><button type="button" id="defaults" disabled>↺ 恢复默认值</button></div>
 <div id="empty">
 <svg width="126" height="80" viewBox="0 0 126 80" fill="none" aria-hidden="true"><rect x="23" y="14" width="80" height="61" rx="8" fill="#e2ebf1" transform="rotate(-9 63 44)"/><rect x="29" y="7" width="80" height="61" rx="8" fill="#fff" stroke="#b9ceda"/><path d="M42 21H94M42 37H94M42 53H94" stroke="#b9ceda" stroke-width="3" stroke-linecap="round"/><path d="M54 21h1m24 16h1m-18 16h1" stroke="#007567" stroke-width="9" stroke-linecap="round"/></svg>
 <h3>添加策略后，在这里调整参数</h3>
@@ -228,9 +220,8 @@ dialog::backdrop{background:#14283d66}
 </div>
 <div id="strategy-list"></div>
 <template id="strategy-template">
-<details class="strategy-card">
-<summary><strong></strong><span></span></summary>
-<button class="remove" type="button">移除</button>
+
+<div class="strategy-card"><div class="row file-head"><div><strong></strong><small></small></div><button class="source" type="button">查看源码</button></div>
 <div class="visual-params" hidden>
 <div class="params-grid"></div>
 
@@ -238,16 +229,30 @@ dialog::backdrop{background:#14283d66}
 <label class="json-params">策略参数（JSON）
 <textarea rows="2" spellcheck="false">{}</textarea>
 <small>使用默认参数可保留 {}。同一策略的多组参数可填对象数组。</small></label>
-</details>
+</div>
 </template>
 <label id="bulk-label" class="toggle" hidden><input type="checkbox" id="bulk-mode">批量填写参数（JSON）</label>
 <label id="bulk-params" hidden>批量参数（JSON）
 <textarea id="strategy-params" rows="2" spellcheck="false">{}</textarea>
 <small>单份策略可填多组参数数组。多份策略可填共用对象，或按文件顺序每份提供一个对象组成数组。启用时仅使用这里的参数。</small></label>
 
-<div class="toolbar actions"><small>预览和计算都会执行策略代码</small><button id="preview" type="submit" disabled>检查并预览依赖图</button><button id="submit-button" type="submit" class="primary" disabled>开始计算</button></div>
-<p id="submit-status" role="alert"></p>
-</div></form>
+
+</div></div>
+<div class="toolbar actions"><small>仅添加可信代码，预览和计算都会执行策略。</small><button id="preview" type="submit" disabled>检查并预览依赖图</button><button id="submit-button" type="submit" class="primary" disabled>开始计算 →</button></div>
+<p id="submit-status" role="alert"></p></form>
+<dialog id="examples"><div class="row"><h2>选择示例策略</h2><button onclick="this.closest('dialog').close()">关闭</button></div>
+<select id="example-group" aria-label="示例策略分类">
+<option value="stock">带子任务 · 5 份因子与轮换策略</option>
+<option value="regime">市场风格轮动 · 15 条因子分支</option>
+<option value="mixed">混合演示 · 3 份独立策略与 5 份因子策略</option>
+<option value="ensemble">联合演示 · 风格轮动、106 特征与 TopK</option>
+<option value="alpha">复杂轮动 · 106 个特征（中证 500 或沪深 300）</option>
+<option value="independent">独立策略 · 3 份独立回测</option>
+</select>
+<button type="button" id="demo-strategy" disabled>载入示例策略</button>
+
+<button id="download-template">↓ 下载因子选股示例</button></dialog>
+<dialog id="source-modal"><div class="row"><h2></h2><button onclick="this.closest('dialog').close()">关闭</button></div><pre></pre></dialog>
 <dialog id="strategy-guide" aria-labelledby="guide-title">
 <div class="guide-head">
 <div class="row"><h2 id="guide-title">策略编写指南</h2><button id="close-guide" type="button">关闭</button></div>
@@ -391,11 +396,43 @@ STRATEGY = MeanReturn(PARAMETER_SCHEMA)</pre></details>
 <button class="primary" id="guide-download">下载标准策略模板 .py</button>
 </div>
 </dialog>
-<dialog id="preview-modal"><div class="row"><h2>依赖图预览</h2><button id="close-preview">返回设置</button></div><p>检查通过，尚未提交。双边框表示共用的计算步骤。</p><div id="preview-grid"></div></dialog>
+<dialog id="preview-modal"><div class="row"><h2>依赖图预览</h2><div class="toolbar"><button id="close-preview">返回设置</button><button class="primary" id="confirm-run">开始计算 →</button></div></div><p>检查通过，尚未提交。</p><details id="review"><summary>核对行情和策略参数</summary><pre></pre></details>
+<div id="preview-grid"></div></dialog>
 <div id="reports" hidden>
-<section><div class="row"><h2>计算批次</h2><div class="toolbar"><select id="runs" aria-label="计算批次"></select><button id="refresh" disabled>刷新</button>
+<section><div class="row"><h1 id="page-name">计算画布</h1><div class="toolbar"><select id="runs" aria-label="计算批次"></select><button id="refresh" disabled>刷新</button>
 <label class="toggle"><input id="live" type="checkbox" checked>自动刷新</label></div></div>
-<p id="meta">连接平台后查看历史批次</p><progress id="bar" aria-label="已结束任务（含失败和受阻）" value="0" max="1"></progress><p id="status"></p></section>
+<p id="meta">连接平台后查看历史批次</p><div id="run-stats"></div><progress id="bar" aria-label="已结束任务（含失败和受阻）" value="0" max="1"></progress><p id="status"></p>
+</section>
+<section id="topology" hidden>
+<div class="toolbar graph-toolbar">
+<ul id="graph-legend" class="legend" aria-label="节点状态说明"></ul>
+</div>
+<div id="graph-grid"></div>
+<template id="graph-template">
+<article class="graph-panel">
+<div class="graph-heading">
+<h3></h3><select class="scope" aria-label="查看单个策略依赖"></select><span class="graph-summary"></span>
+<div class="graph-controls" role="group" aria-label="依赖图工具">
+<button class="find-error" hidden>定位失败</button><button class="graph-fold" type="button" hidden>展开所有分组</button>
+<button class="graph-export" type="button">导出 PNG</button>
+<button class="graph-readable" type="button">原大小</button>
+<button class="graph-zoom-out" type="button" aria-label="缩小">−</button>
+<button class="graph-zoom-in" type="button" aria-label="放大">+</button>
+<button class="graph-fit" type="button" aria-label="查看全图">适应画布</button><button type="button" class="expand">全屏</button>
+</div>
+</div>
+<p class="stage-counts"></p>
+<div class="graph-body">
+<div class="graph-frame"><div class="graph-canvas" role="region"></div>
+<canvas class="navigator" width="360" height="204" aria-label="点击缩略图定位" hidden></canvas></div>
+<div class="node-detail hint scroll" aria-live="polite" hidden></div>
+</div>
+<p class="graph-tip">点击节点查看详情。数字为成功任务数 / 总数，双边框表示跨策略共享。</p>
+</article>
+</template>
+
+</section>
+
 <section id="results" hidden><h2>策略报告</h2><div id="groups"></div>
 <div id="metrics" hidden>
 <p class="note muted">模拟回测仅供研究。各策略起算日可能不同，行情未完整处理分红和拆股，缺失次日收益按零计算，收益可能偏高。</p>
@@ -404,30 +441,6 @@ STRATEGY = MeanReturn(PARAMETER_SCHEMA)</pre></details>
 <p>年化夏普衡量每单位波动对应的收益，按 252 个交易日、零无风险利率计算。日均换手是每天平均单边换仓比例，包含首次建仓。</p>
 <p>回测天数只统计计入收益的交易日。最后一个交易日只展示持仓。缺失或无法计算的指标显示为「—」。</p>
 </details></div></section>
-<section id="topology" hidden><h2>全局计算依赖</h2>
-<div class="toolbar graph-toolbar">
-<ul id="graph-legend" class="legend" aria-label="节点状态说明"></ul>
-</div>
-<div id="graph-grid"></div>
-<template id="graph-template">
-<article class="graph-panel">
-<div class="graph-heading">
-<h3></h3><span class="graph-summary"></span>
-<div class="graph-controls" role="group" aria-label="图形缩放">
-<button class="graph-zoom-out" type="button" aria-label="缩小">−</button>
-<button class="graph-zoom-in" type="button" aria-label="放大">+</button>
-<button class="graph-fit" type="button" aria-label="查看全图">全览</button><button type="button" class="expand">全屏</button>
-</div>
-</div>
-<p class="stage-counts"></p>
-<p class="hint" style="padding:0 12px 10px">节点上的数字为成功任务数 / 总任务数。点击节点展开各分片，红色表示失败，橙色表示上游失败导致受阻。</p>
-<div class="graph-canvas" role="region"></div>
-<div class="node-detail hint scroll" aria-live="polite"></div>
-</article>
-</template>
-
-</section>
-
 <dialog id="resume-dialog">
 <div class="row"><h2>从故障处续算</h2><button id="resume-close">关闭</button></div>
 <p id="resume-scope"></p>
@@ -437,22 +450,28 @@ STRATEGY = MeanReturn(PARAMETER_SCHEMA)</pre></details>
 <p id="resume-error" role="alert"></p>
 <button class="primary" id="resume-confirm">创建续算批次</button>
 </dialog>
+<section id="monitor" hidden>
+<div class="toolbar"><select id="client-pick" aria-label="Client"></select><select id="worker-pick" aria-label="Worker"></select>
+<select id="period" aria-label="监控时段"><option value="0">全部采样</option><option value="30">最后 30 秒</option><option value="120">最后 2 分钟</option></select><button id="reset-monitor">↺ 重置</button></div>
+<div id="summary"></div><div id="plots"></div><p class="muted" id="sample-note"></p>
+<div class="row"><h2>Worker 执行明细</h2><span id="execution-count" class="muted"></span></div>
+<div id="machines" class="scroll"></div><p id="capacity" class="muted"></p></section>
 <section id="execution" hidden>
-<div class="row"><h2>执行机器与 Worker</h2><span id="execution-count" class="badge"></span></div>
-<div id="machines"></div>
-<div class="row"><h3>任务执行记录</h3><span class="muted" id="execution-total"></span></div>
+
 <div class="toolbar" id="execution-filters">
-<select id="execution-worker" aria-label="按机器或 Worker 筛选"></select>
+<select id="execution-client" aria-label="按 Client 筛选"></select>
+<select id="execution-worker" aria-label="按 Worker 筛选"></select>
 <select id="execution-state" aria-label="按任务状态筛选">
 <option value="">全部状态</option><option value="running">计算中</option><option value="done">已完成</option>
 <option value="failed">失败</option><option value="blocked">受阻</option><option value="retry">尝试多次</option>
 </select>
-<input id="execution-search" type="search" aria-label="搜索任务" placeholder="搜索阶段、任务编号或策略">
+<input id="execution-search" type="search" aria-label="搜索任务" placeholder="搜索阶段、任务编号或策略"><button id="reset-execution">↺ 重置</button>
 </div>
+<div class="row task-caption"><span class="muted" id="execution-total"></span><span class="muted">显示最后一次分配，点击 Worker 查看资源曲线</span></div>
 <div class="scroll" id="execution-log"></div>
-<p class="muted">每个任务显示最近一次分配，尝试次数含之前的执行。未领取的任务不计入 Worker 工作量。完整重试日志保存在执行机器上。</p>
+
 </section>
-</div></main>
+</div></div></div></main>
 <script id="strategy-sample" type="text/plain">from quant.api import Portfolio
 
 # 保留字段格式。窗口、持股上限和成本可以在网页调整。
@@ -546,16 +565,19 @@ STRATEGY = MyStrategy()
 </script>
 <script src="/cytoscape.js"></script>
 <script type="application/json" id="functions-data">[]</script>
+<script src="/workspace.js"></script>
+<script src="/monitor.js"></script>
 <script src="/research.js"></script>
 <script>
 const el=id=>document.getElementById(id)
+let accessToken = ''
 let generation = 0
 let timer
 let running = false
 let lastRanking, currentRun, latestGraph
 
 async function get(path, body) {
-  const headers = {Authorization: 'Bearer ' + el('token').value}
+  const headers = {Authorization: 'Bearer ' + accessToken}
   const response = await fetch(path, body === undefined ? {headers} : {
     method: 'POST', headers: {...headers, 'Content-Type':'application/json'}, body: JSON.stringify(body)
   })
@@ -588,20 +610,31 @@ function render(data) {
   const blocked = data.tasks.filter(t => t.state === 'blocked').length
   el('results').hidden = false
   running = data.tasks.some(task => !['done','failed','blocked'].includes(task.state))
+  markRun(running?'running':failed?'failed':'done')
   el('bar').max = data.tasks.length
   const finished = done + failed + blocked
   el('bar').value = finished
   const reports = Object.keys(data.results).length
-  el('status').textContent = (running ? '计算中' : '批次已结束') +
-    ' · 已生成 '+reports+' / '+data.strategies.length+' 份报告' +
-    ' · '+finished+' / '+data.tasks.length+' 个任务已结束' +
+  const assigned = Object.values(data.execution || {}).filter(t=>t.host)
+  const stats = [['成功任务',done+' / '+data.tasks.length],['策略报告',reports+' / '+data.strategies.length],
+    ['参与 Client',new Set(assigned.map(t=>t.host)).size],['参与 Worker',new Set(assigned.map(t=>[t.host,t.slot,t.pid].join('/'))).size]]
+  if (Number.isFinite(data.elapsed_seconds)) stats.unshift(['批次用时',data.elapsed_seconds.toFixed(2)+' 秒'])
+  el('run-stats').replaceChildren(...stats.map(([title,value])=>{
+    const entry = node('div',title)
+    entry.append(node('strong',String(value)))
+    return entry
+  }))
+  el('status').textContent = (running ? '计算中' : failed ? '部分计算失败' : '计算完成') +
+    ' · '+(100*finished/data.tasks.length).toFixed(1)+'% 的任务已结束' +
     (failed ? '（'+done+' 个成功，'+failed+' 个失败，'+blocked+' 个受阻）' : '')
   const reused = Object.values(data.execution || {}).filter(x=>x.reused).length
   if (reused) el('status').textContent += ' · 复用 '+reused+' 个任务，本批需计算 '+(data.tasks.length-reused)+' 个'
+  el('monitor').hidden = !data.execution
   latestGraph = data
-  if (!el('reports').hidden) renderGraph(data, currentRun)
+  if (onPage('topology')) renderGraph(data, currentRun)
   renderResearchResults(data)
-  renderExecution(data, currentRun, running)
+  renderExecution(data, currentRun)
+  if (onPage("monitor")) loadSamples()
 }
 
 function schedule() {
@@ -618,22 +651,27 @@ async function refresh(list, selected) {
       const [runs, datasets] = await Promise.all([get('/runs'),get('/datasets')])
       if (revision !== generation) return
       el('connected').hidden = false
-      el('connect').textContent = '重新连接'
+      el('connect').textContent = '切换'
+      el('token').value = ''
+      el('token').disabled = el('token').hidden = true
       el('demo-strategy').disabled = false
       fillDatasets(datasets)
       const previous = selected || select.value
       select.replaceChildren(...runs.map(r => {
-        const option = new Option(r.created + ' · ' + r.dataset + ' · ' + r.id.slice(0,8),r.id)
+        const option = new Option(r.created.slice(0,19) + ' · ' + r.dataset + ' · ' + r.id.slice(0,8),r.id)
         option.dataset.description = ['行情截至 '+r.asof_date,r.stocks+' 个标的'].join(' · ')
         return option
       }))
+      recentRuns(runs)
       if (runs.some(r => r.id === previous)) select.value = previous
       else if (selected) {
         select.selectedIndex = -1
         el('results').hidden = el('topology').hidden = el('execution').hidden = true
         el('status').textContent = '找不到指定批次，请从列表选择其他批次。'
         el('meta').textContent = selected
-        el('bar').value = 0
+        el('monitor').hidden = true
+      el('run-stats').replaceChildren()
+      el('bar').value = 0
         currentRun = latestGraph = null
         running = false
         return
@@ -649,6 +687,8 @@ async function refresh(list, selected) {
       el('groups').replaceChildren()
       el('results').hidden = el('execution').hidden = true
       el('meta').textContent = currentRun ? '正在读取批次…' : '暂无批次'
+      el('monitor').hidden = true
+      el('run-stats').replaceChildren()
       el('bar').value = 0
       el('status').textContent = ''
     }
@@ -663,6 +703,8 @@ async function refresh(list, selected) {
     if (revision === generation) {
       el('error').textContent = error.message + '，请重试'
       el('connected').hidden = true
+      el('token').disabled = el('token').hidden = false
+      el('connect').textContent = '连接平台'
       running = false
     }
   } finally {
@@ -670,19 +712,18 @@ async function refresh(list, selected) {
   }
 }
 
-function showReports(show) {
-  el('reports').hidden = !show
-  if (show && latestGraph) renderGraph(latestGraph,currentRun)
-  el('submit-research').hidden = show
-  el('edit-tab').setAttribute('aria-current', String(!show))
-  el('report-tab').setAttribute('aria-current', String(show))
-}
-el('edit-tab').onclick = () => showReports(false)
-el('report-tab').onclick = () => showReports(true)
+bindWorkspace()
 const linkedRun = /^#run=([a-f0-9]{32})$/.exec(location.hash)?.[1]
 if (linkedRun) showReports(true)
 el('connection').onsubmit = event => {
   event.preventDefault()
+  if (el('token').hidden) {
+    el('token').disabled = el('token').hidden = false
+    el('connect').textContent = '连接平台'
+    el('token').focus()
+    return
+  }
+  accessToken = el('token').value
   refresh(true, el('runs').value || linkedRun)
 }
 el('refresh').onclick = () => refresh(true)

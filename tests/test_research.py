@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import polars as pl
 
-from quant.client import launcher, research_worker
+from quant.client import launcher, worker
 from quant.common.strategy_loader import strategy
 from quant.common.tasks import TaskAssignment, TaskLease
 from quant.common.workflow import run_stage
@@ -114,47 +114,45 @@ class WorkerCapacityTests(unittest.TestCase):
         stop.is_set.side_effect = [False, False, False, False, True]
         child = Mock()
         child.poll.return_value = None
-        reported_slots = []
-        workers_before_report = []
-        ready = iter([0, 1, 1, 1])
-
-        def report(url, path, body):
-            reported_slots.append(body["slots"])
-            workers_before_report.append(spawn.call_count)
-            return {"demand": 5, "ready": next(ready)}
+        def report(url, path):
+            self.assertEqual(path, "research/demand")
+            self.assertEqual(spawn.call_count, 0)
+            return {"ready": report_mock.call_count - 1}
 
         with (
             patch.dict("os.environ", {"QUANT_WORKER_CAPACITY": "3"}),
             patch.object(launcher, "available_mb", side_effect=[50, 0, 50, 0]),
-            patch.object(launcher, "request", side_effect=report),
+            patch.object(launcher, "request", side_effect=report) as report_mock,
             patch.object(launcher.subprocess, "Popen", return_value=child) as spawn,
         ):
             launcher.launch("http://master", stop, "node-a")
-        self.assertEqual(reported_slots, [3, 0, 3, 0])
-        self.assertEqual(workers_before_report, [0, 0, 0, 3])
+        self.assertEqual(report_mock.call_count, 2)
         self.assertEqual([call.args[0][-1] for call in spawn.call_args_list], ["0", "1", "2"])
         self.assertEqual(child.terminate.call_count, 3)
 
     def test_worker_skips_claim_until_memory_recovers(self):
         with (
-            patch.object(research_worker, "available_mb", side_effect=[0, 50]),
-            patch.object(research_worker, "request", side_effect=StopIteration) as request,
-            patch.object(research_worker, "sleep") as sleep,
+            patch.object(worker, "available_mb", side_effect=[0, 50]),
+            patch.object(worker, "request", side_effect=StopIteration) as request,
+            patch.object(worker, "sleep") as sleep,
             self.assertRaises(StopIteration),
         ):
-            research_worker.work("http://master", "node-a", 0)
+            worker.work("http://master", "node-a", 0)
         sleep.assert_called_once_with(.7)
         self.assertEqual(request.call_count, 1)
         self.assertEqual(request.call_args.args[2]["memory"], 50)
 
-    def test_master_waits_when_host_or_worker_has_no_memory_headroom(self):
+    def test_claim_uses_current_capacity_without_previous_host_registration(self):
         with (
-            patch.object(research.repo, "claim_candidates", side_effect=[(50, ["run-1"]), (0, ["run-1"])]),
-            patch.object(research.repo, "claim_task") as claim_task,
+            patch.object(research.repo, "claim_candidates", return_value=["run-1"]) as candidates,
+            patch.object(research.repo, "claim_task", return_value={"name":"t","attempts":1}) as claim_task,
         ):
-            self.assertEqual(research.claim("node-a", "worker", 0, 0, 30), {"status": "wait"})
-            self.assertEqual(research.claim("node-a", "worker", 0, 50, 30), {"status": "wait"})
-        claim_task.assert_not_called()
+            self.assertEqual(research.claim("node-a", "worker", 0, 0, 30, 1), {"status":"wait"})
+            self.assertEqual(research.claim("node-a", "worker", 1, 50, 30, 1), {"status":"wait"})
+            claim_task.assert_not_called()
+            reply = research.claim("node-a", "worker", 0, 50, 300, 1)
+            candidates.assert_called_once_with("node-a", 1, 50)
+            self.assertEqual((reply["status"], reply["admitted_mb"], reply["lease"]), ("work", 50, 300))
 
 
 COUNT_SOURCE = """
@@ -199,6 +197,7 @@ class ResearchDatabase(unittest.TestCase):
         for _ in range(7):
             token = uuid4().hex
             task = repo.claim_task(run, "test", "worker", 1024, 30, token)
+            repo.record_samples({"worker": (32.5, 1024), "idle": (0, 100)})
             plan, parents = repo.load_inputs(run, task["name"])
             stage = plan["stages"][task["kind"]]
             impl = None
@@ -211,6 +210,14 @@ class ResearchDatabase(unittest.TestCase):
             if isinstance(result, pl.DataFrame):
                 result = storage.save_frame(result, "test")
             self.assertTrue(repo.finish_task(TaskLease(run, task["name"], token), result))
+        repo.recover_and_measure(run)
+        repo.record_samples({"worker": (99, 2048)})
+        samples = repo.worker_samples(run)
+        self.assertEqual(len(samples), 7)
+        self.assertEqual({s["worker"] for s in samples}, {"worker"})
+        self.assertEqual([s["completed"] for s in samples], list(range(7)))
         snapshot = repo.research_snapshot(run)
         self.assertEqual(snapshot["results"], {"s1/report": [2, 2], "s2/report": [3, 3]})
         self.assertEqual(snapshot["strategies"], ["计数", "计数"])
+        self.assertGreaterEqual(snapshot["elapsed_seconds"], 0)
+        self.assertIn("elapsed_seconds", research.detail(run))

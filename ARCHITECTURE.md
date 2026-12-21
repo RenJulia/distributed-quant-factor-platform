@@ -21,7 +21,7 @@ flowchart TB
 
     subgraph MASTER["Master 主控端"]
         direction TB
-        NETWORK["network.py<br/>FastAPI 路由"]
+        NETWORK["http_server.py<br/>FastAPI 路由"]
         RESEARCH["research.py<br/>批次管理与任务调度"]
         PLANNER["planner.py<br/>策略合并、计算复用、任务拆分"]
         LOADER["strategy_loader.py<br/>加载策略"]
@@ -79,7 +79,7 @@ flowchart TB
     VIEW --> UI
     UI -->|"预览或提交策略、数据集编号和参数"| MASTER
     MASTER -->|"返回任务图、进度和报告"| UI
-    CLIENTS -->|"上报容量、领取任务、报告存活和错误"| MASTER
+    CLIENTS -->|"查询需求、领取任务并报告错误"| MASTER
     MASTER -->|"响应领取请求，返回任务和领取凭证"| CLIENTS
     MASTER <-->|"保存任务图、查询状态、读取数据清单"| ACCESS
     CLIENTS <-->|"读取策略、行情和上游结果<br/>保存计算结果"| ACCESS
@@ -114,13 +114,13 @@ flowchart TB
 
 1. 新电脑运行[一键启动程序](scripts/start_client.py)。首次从 [client.env.example](client.env.example) 生成本机的 `client.env` 并退出。填写后再次启动，脚本先选定该文件，随后加载平台模块。已有环境变量优先，Worker 继承 Launcher 的配置。
 2. 如设置了 `QUANT_SSH_TARGET`，脚本建立 Master 与 MySQL 两条端口转发。共享目录由操作系统挂载，`QUANT_DATA_ROOT` 指向这台电脑上的挂载路径。
-3. [节点检查](scripts/check_node.py)验证 Master、数据库和行情文件，试写临时结果。通过后 Launcher 定期向 `POST /research/hosts` 登记资源，有就绪任务时启动 Worker。Master 用机器名更新登记信息，同一集群内机器名应唯一。
+3. [节点检查](scripts/check_node.py)验证 Master、数据库和行情文件，试写临时结果。通过后 Launcher 有空槽位且内存充足时通过 `GET /research/demand` 查询需求，有就绪任务时启动 Worker。Master 用机器名更新登记信息，同一集群内机器名应唯一。
 
 详见[双机操作步骤](docs/recovery.md#换成真正的两台电脑)。普通命令行入口默认读取 `.env`。Launcher 的 `--master` 和 `--host` 分别可覆盖 `QUANT_MASTER_URL` 和 `QUANT_CLIENT_HOST`。
 
 ## 模块职责
 
-架构图按运行角色分组，源码按职责分包。`quant/master/` 负责规划和调度，`quant/client/` 负责本机进程和任务执行。`quant/common/` 存放两端共用的通信、任务对象和策略接口。图中的 `network.py` 由 Master 处理 HTTP 请求，Launcher 和 Worker 使用 `http_client.py` 中的 `request()` 发起请求。
+架构图按运行角色分组，源码按职责分包。`quant/master/` 负责规划和调度，`quant/client/` 负责本机进程和任务执行。`quant/common/` 存放两端共用的任务对象、日志、策略加载和计算流程。图中的 `http_server.py` 由 Master 处理 HTTP 请求，Launcher 和 Worker 使用 `http_client.py` 中的 `request()` 发起请求。
 
 [命令入口](quant/__main__.py) 保持在包根目录。策略通过 `from quant.api import combine` 引用[流程模块](quant/common/workflow.py)中的多输入接口。
 
@@ -128,14 +128,15 @@ flowchart TB
 |---|---|---|
 | 研究工作台 | [index.html](quant/web/index.html)、[research.js](quant/web/research.js) | 读取策略文件，生成参数表单，提交批次，按阶段展示 DAG、分片进度和报告 |
 | 研究员视图 | [presentation.py](quant/web/presentation.py)、[catalog.py](factors/catalog.py) | 生成算子说明与调用示例，筛选浏览器可见的进度、错误和报告字段。完整诊断由命令行 show 查询 |
-| HTTP 通信 | [network.py](quant/common/network.py)、[http_client.py](quant/common/http_client.py) | Uvicorn 监听端口，FastAPI 匹配接口、校验请求并调用后端函数。Launcher 和 Worker 通过 request 发起请求 |
+| HTTP 通信 | [http_server.py](quant/master/http_server.py)、[http_client.py](quant/client/http_client.py) | Uvicorn 监听端口，FastAPI 匹配接口、校验请求并调用后端函数。Launcher 和 Worker 通过 request 发起请求 |
 | 批次管理与调度 | [research.py](quant/master/research.py) | 创建批次，登记机器容量，统计可领取任务，处理领取请求，区分节点等待原因 |
 | 策略加载 | [strategy_loader.py](quant/common/strategy_loader.py) | 加载可信 Python 源码，检查 `STRATEGY` 是否提供 `prepare` 和 `workflow` |
 | 计算流程 | [workflow.py](quant/common/workflow.py) | Master 通过 `Workflow.build` 记录阶段和输入依赖，Worker 通过 `run_stage` 组装数据并执行一个阶段的任务 |
 | 任务规划 | [planner.py](quant/master/planner.py) | 合并同批策略的公共计算，按股票分区、日期区间或全局范围展开任务并连接依赖 |
 | 图结构 | [graph.py](quant/master/graph.py) | 用 `TaskGraph` 表示节点和边，检查无效依赖及环，生成拓扑顺序 |
-| 进程管理 | [launcher.py](quant/client/launcher.py) | 检查本机资源，上报容量，有就绪任务时启动或补齐 Worker 进程 |
-| 任务执行 | [research_worker.py](quant/client/research_worker.py) | 领取任务、定期报告存活、读取输入、执行计算、提交结果或报告异常 |
+| 本机资源 | [resources.py](quant/client/resources.py) | 供 Launcher 和 Worker 查询进程容量与可用内存 |
+| 进程管理 | [launcher.py](quant/client/launcher.py) | 检查本机资源，查询任务需求，有就绪任务时启动或补齐 Worker 进程 |
+| 任务执行 | [worker.py](quant/client/worker.py) | 携带容量领取任务、读取输入、执行计算、提交结果或报告异常 |
 | 任务对象 | [tasks.py](quant/common/tasks.py) | 用 `TaskSpec` 描述计划中的任务，用 `TaskAssignment` 和 `TaskLease` 表示已领取的任务和有效凭证 |
 | 因子与组合计算 | [公共算子](factors/__init__.py)、[组合模板](factors/portfolio.py) | 登记可复用的公共算子，提供各策略独立执行的选股、持仓匹配和回测方法 |
 | 数据库访问 | [repository.py](quant/data/repository.py) | 执行 SQL，管理批次、依赖和状态，在事务中分配任务、校验凭证并保存结果 |
@@ -158,9 +159,8 @@ flowchart TB
 | 工作台 | `POST /research/resume` | 原批次编号和可选的策略替换表 | 新批次编号、复用和待计算任务数 |
 | 工作台 | `GET /runs` | 查询近期批次 | 最近 50 个批次以内的列表 |
 | 工作台 | `GET /runs/{run}` | 批次编号 | 任务 `tasks`、依赖 `edges`、策略名称 `strategies` 和报告 `results`，报告键从 `s1/report` 起按提交顺序编号 |
-| Launcher | `POST /research/hosts` | 机器名、进程容量、可用内存 | 运行中与就绪任务总数 `demand`、可领取任务数 `ready` |
-| Worker | `POST /research/claim` | 机器名、Worker 名、进程槽位、可用内存 | `work` 和一项任务的说明、凭证、有效期与内存预算，或 `wait` |
-| Worker | `POST /beat` | 批次编号、任务名、领取凭证 | 是否成功延长凭证有效期 |
+| Launcher | `GET /research/demand` | 无请求体 | 运行中与就绪任务总数 `demand`、可领取任务数 `ready` |
+| Worker | `POST /research/claim` | 机器名、Worker 名、进程槽位、槽位总数、可用内存 | `work` 和一项任务的说明、凭证、有效期与内存预算，或 `wait` |
 | Worker | `POST /error` | 批次编号、任务名、领取凭证及错误信息 | 是否成功记录错误并更新任务状态 |
 
 ### Master、Worker 与共享存储
@@ -180,7 +180,7 @@ Worker 之间通过共享存储交接结果。例如，Worker 1 清洗完一个�
 
 1. Master 获取不可变清单，统一股票分区及交易日分段。每个策略使用独立的局部引用。planner 按依赖顺序替换为全局 ID，在单个批次内比较数据版本、算子、版本、分片范围、具名上游 ID 与显式参数。相同记录追加 uses，后续阶段直接引用已存在的 ID。不同窗口会分开对应因子及其下游标准化。持股数或成本只影响私有步骤。
 2. 每个全局阶段只展开一次。相同范围只连接对应分片，跨范围连接全部相关前置任务。TaskGraph 用标准库拓扑排序校验并给出调度顺序。页面按全局阶段 ID 折叠物理任务并合并重复边，uses 是使用策略的零基序号，selection_no 只标记首次定义者。
-3. Launcher 上报容量，Worker 空闲时主动领取。Master 检查前置任务和执行权限，Worker 直接读取行情、上游及策略。每次尝试写独立 Parquet 文件，仅在数据库确认当前执行凭证和有效期后发布引用。中断时已完成分片保留，未提交的分片重新计算。未发布的文件不会被下游引用，当前没有自动回收。
+3. Worker 空闲时携带本机容量主动领取任务。Master 检查前置任务和执行权限，Worker 直接读取行情、上游及策略。每次尝试写独立 Parquet 文件，仅在数据库确认当前执行凭证和有效期后发布引用。中断时已完成分片保留，未提交的分片重新计算。未发布的文件不会被下游引用，当前没有自动回收。
 4. 本机 18 个股票分区、8 个日期分段的四个基础策略（不含轮换）中，清洗、次日收益、市场统计和五对因子与标准化共 14 个共享阶段。四个策略分别执行选股、持仓匹配、回测和报告，共 30 阶段。任务计数按分片展开，独立执行 592 个，合并后 257 个。
 
 ## 持久化边界
@@ -203,8 +203,9 @@ Worker 之间通过共享存储交接结果。例如，Worker 1 清洗完一个�
 
 ### 数据库故障和策略失败如何区分
 
+- Master 每轮检查活动批次后等待 1 秒，无客户端时也会回收超时任务。每次领取的有效期固定，默认 300 秒。Worker 本地设置一次性计时器，到期退出。Launcher 发现空槽位后在有就绪任务时补齐进程。超时或计算错误累计达到 3 次后，该任务失败，其下游被阻塞，独立分支继续执行。
 - [事务入口](quant/data/repository.py) 关闭自动提交。执行或提交异常时尝试回滚，清理连接后保留原始异常。若提交回执丢失，下一次写入会再次检查租约，已经完成的任务不能被旧凭证覆盖。
-- [Worker](quant/client/research_worker.py) 对读取输入、提交结果、退回任务分别处理临时数据库错误。每次操作最多尝试 3 次，重试前分别等待 1 秒和 2 秒。提交重试复用原结果。日志记录主机、进程、批次、任务、操作、错误类型、错误码和尝试次数。
+- [Worker](quant/client/worker.py) 对读取输入、提交结果、退回任务分别处理临时数据库错误。每次操作最多尝试 3 次，重试前分别等待 1 秒和 2 秒。提交重试复用原结果。日志记录主机、进程、批次、任务、操作、错误类型、错误码和尝试次数。
 - 数据库重试耗尽或出现权限等不可重试错误时，Worker 通过 `/error` 上报 `category=database`。Master 仅在租约仍有效时标记失败并撤销本次领取计数。策略计算异常沿用最多 3 次任务尝试。若 Master 也无法记录错误，仍由原有租约超时机制处理，超时会计入任务尝试。
 
 ## 五个示例策略
@@ -330,7 +331,7 @@ STRATEGY = MyStrategy()
 
 1. 将策略保存为 UTF-8 编码的单个 `.py` 文件，大小不超过 256 KiB。依赖库需预装。预览和提交都会在服务器执行源码，只使用可信代码。
 2. 在工作台选择行情，上传文件并检查参数。点击「检查并预览依赖图」，确认清洗、动量与波动率、计数和汇总的先后顺序。预览只建图，不执行回测。
-3. 点击「开始计算」，到「进度与报告」查看结果。若提示缺少策略入口，检查文件末尾的 `STRATEGY = MyStrategy()` 是否顶格书写，类名是否一致。
+3. 点击「开始计算」，到「计算画布」查看进度，在「回测报告」查看结果。若提示缺少策略入口，检查文件末尾的 `STRATEGY = MyStrategy()` 是否顶格书写，类名是否一致。
 
 ### 扩展策略时的接口细节
 

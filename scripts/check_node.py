@@ -5,7 +5,7 @@ from pathlib import Path
 
 import polars as pl
 
-from quant.common.http_client import request
+from quant.client.http_client import request
 from quant.config import master_url, setting
 from quant.data import repository, storage
 

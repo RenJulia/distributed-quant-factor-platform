@@ -2,10 +2,6 @@ const stateLabel = {
   preview:'待提交', waiting:'等待上游', pending:'排队', ready:'排队', offline:'等待计算资源',
   memory:'等待可用资源', running:'计算中', done:'已完成', failed:'失败', blocked:'受阻'
 }
-const stateColor = {
-  preview:'#e1f3ef', waiting:'#e5eceb', pending:'#e5eceb', ready:'#e5eceb', offline:'#e5eceb',
-  memory:'#f8dfac', running:'#badcf8', done:'#bce6d4', failed:'#f4c9c6', blocked:'#ffdfb9'
-}
 let view
 
 // Read only the declared JSON literal. Selecting a file never runs its Python code.
@@ -44,12 +40,14 @@ function parameterSchema(source, name) {
 function renderParameters(card, schema) {
   const grid = card.querySelector('.params-grid')
   for (const [key,f] of Object.entries(schema.fields)) {
-    const label = node('label',f.label)
-    const input = document.createElement('input')
+    const split = key==='expanded' && f.type==='integer' && f.min===0 && f.max===1 && f.label.includes('逐因子')
+    const label = node('label',split ? '因子计算方式':f.label)
+    const input = document.createElement(split?'select':'input')
+    if (split) input.append(new Option('合并计算','0'),new Option('逐因子展开','1'))
     input.name = key
     input.required = true
     const list = f.type === 'integers'
-    if (!list && f.type !== 'text') {
+    if (!split && !list && f.type !== 'text') {
       input.type = 'number'
       input.step = f.type === 'integer' ? '1' : 'any'
       if (f.min !== undefined) input.min = f.type === 'integer' ? Math.ceil(f.min) : f.min
@@ -64,7 +62,7 @@ function renderParameters(card, schema) {
 }
 
 function formParams(card, schema, name) {
-  const params = Object.fromEntries(Array.from(card.querySelectorAll('input'), input => {
+  const params = Object.fromEntries(Array.from(card.querySelectorAll('input, select'), input => {
     const f = schema.fields[input.name]
     let value = input.value
     if (f.type === 'integers') {
@@ -72,7 +70,7 @@ function formParams(card, schema, name) {
       value = items.map(Number)
       if (items.includes('') || value.some(n => !Number.isSafeInteger(n) || n < f.min || n > f.max))
         throw Error(name+' 的「'+f.label+'」请填写范围内的整数，用逗号分隔')
-    } else if (f.type !== 'text') value = input.valueAsNumber
+    } else if (f.type !== 'text') value = input.tagName==='SELECT' ? Number(value):input.valueAsNumber
     return [input.name,value]
   }))
   return params
@@ -150,7 +148,7 @@ function bindResearchForm() {
     const item = node('li','')
     const swatch = node('span','')
     swatch.className = 'swatch'
-    swatch.style.backgroundColor = stateColor[state]
+    swatch.style.backgroundColor = strokes[state] || '#b9c3ce'
     item.append(swatch,document.createTextNode(label))
     return item
   }))
@@ -172,37 +170,85 @@ function bindResearchForm() {
       (selected.value.includes('固定池') ? '。固定池日期为名单快照日。历史回测沿用同一名单，可能有幸存者偏差。' : '')
     updateActions()
   }
+  let active
   function showParams() {
     updateActions()
+    el('defaults').disabled = !active || bulk.checked
     el('bulk-label').hidden = entries.length < 2 && !entries[0]?.schema
     el('bulk-params').hidden = !bulk.checked
-    entries.forEach(({card,name,schema},i) => {
-      card.querySelector('strong').textContent = (i+1)+'　'+(schema?.title || name)
-      card.querySelector('summary span').textContent = schema?.title ? name : ''
+    el('files').replaceChildren(...entries.map(entry => {
+      const {card,name,schema} = entry
+      card.hidden = active !== entry
+      card.querySelector('strong').textContent = schema?.title || name
+      card.querySelector('small').textContent = schema?.title ? name : ''
       card.querySelector('.visual-params').hidden = bulk.checked || !schema
       card.querySelector('.json-params').hidden = bulk.checked || !!schema
-      for (const input of card.querySelectorAll('input')) input.disabled = bulk.checked || !schema
-    })
+      for (const input of card.querySelectorAll('input, select')) input.disabled = bulk.checked || !schema
+      const file = node('div',''), pick = node('button',''), remove = node('button','×')
+      file.className = 'file'
+      file.dataset.active = active === entry
+      pick.type = remove.type = 'button'
+      pick.setAttribute('aria-pressed',active === entry)
+      remove.setAttribute('aria-label','移除 '+name)
+      pick.innerHTML = symbolFor(name)
+      const title = node('span',name)
+      title.append(node('small',schema?.title || 'JSON 参数'))
+      pick.append(title)
+      pick.onclick = () => {active = entry; showParams()}
+      remove.onclick = () => {
+        entries.splice(entries.indexOf(entry),1)
+        card.remove()
+        if (active === entry) active = entries[0]
+        bulk.checked = false
+        showParams()
+      }
+      file.append(pick,remove)
+      return file
+    }))
     status.textContent = ''
   }
   bulk.onchange = showParams
+  el('defaults').onclick = () => {
+    active.card.querySelector('.params-grid').replaceChildren()
+    if (active.schema) renderParameters(active.card,active.schema)
+    else active.card.querySelector('textarea').value = '{}'
+  }
   function appendStrategy({name,source,schema}) {
     const card = el('strategy-template').content.firstElementChild.cloneNode(true)
     const entry = {name,source,schema,card}
-    card.open = !entries.length
-    card.addEventListener('invalid', () => { card.open = true }, true)
-    entries.push(entry)
-    card.querySelector('button').onclick = () => {
-      entries.splice(entries.indexOf(entry),1)
-      card.remove()
-      bulk.checked = false
+    active ??= entry
+    card.addEventListener('invalid', () => {
+      if (el('strategy-list').querySelector(':invalid')?.closest('.strategy-card') !== card) return
+      active = entry
       showParams()
+    }, true)
+    entries.push(entry)
+    card.querySelector('.source').onclick = () => {
+      const dialog = el('source-modal')
+      dialog.querySelector('h2').textContent = name
+      dialog.querySelector('pre').textContent = source
+      dialog.showModal()
     }
     el('strategy-list').append(card)
     if (schema) renderParameters(card,schema)
   }
   const files = el('strategy-files')
   const example = el('demo-strategy')
+  async function exampleStrategies(group) {
+    if (group === 'independent') return get('/independent-examples')
+    if (group === 'mixed') {
+      const all = [...await exampleStrategies('independent'),...await exampleStrategies('stock')]
+      return ['activity','downside','up_days','momentum','low_risk','reversal','multi_factor','qlib_topk']
+        .map(stem=>all.find(([name])=>name===stem+'.py')).filter(Boolean)
+    }
+    const stocks = await get('/stock-examples')
+    // 保留原来可与 3 份独立策略同批提交的 5 份示例。
+    const rotation = ['regime_rotation.py', 'alpha_rotation.py']
+    if (group === 'ensemble') return ['alpha_rotation.py','qlib_topk.py','regime_rotation.py']
+      .map(file=>stocks.find(([name])=>name===file)).filter(Boolean)
+    if (group === 'stock') return stocks.filter(([name]) => !rotation.includes(name))
+    return stocks.filter(([name]) => name === group + '_rotation.py')
+  }
   async function addStrategies(selected) {
     if (files.disabled || busy) return
     if (entries.length + selected.length > 8) {
@@ -219,7 +265,7 @@ function bindResearchForm() {
             if (!source.trim()) throw Error(file.name+' 没有策略代码')
             return [file.name,source]
           }))
-        : await get('/'+el('example-group').value+'-examples')
+        : await exampleStrategies(el('example-group').value)
       if (entries.length + additions.length > 8) throw Error('每批最多 8 组配置，请先移除部分策略')
       additions.map(([name,source]) => ({name,source,schema:parameterSchema(source,name)}))
         .forEach(appendStrategy)
@@ -245,7 +291,8 @@ function bindResearchForm() {
     drop.classList.remove('over')
     if (e.dataTransfer.files.length) addStrategies(Array.from(e.dataTransfer.files))
   }
-  example.onclick = () => addStrategies([])
+  el('examples-open').onclick = () => el('examples').showModal()
+  example.onclick = () => {el('examples').close(); addStrategies([])}
   el('submit-research').onsubmit = async event => {
     event.preventDefault()
     if (files.disabled) {
@@ -265,10 +312,14 @@ function bindResearchForm() {
       if (strategies.length > 8) throw Error('每批最多 8 组配置，请减少文件或参数组数')
       const request = {dataset:el('datasets').value,strategies}
       if (preview) {
-        showPreview(await get('/research/preview',request))
+        const plan = await get('/research/preview',request)
+        el('review').querySelector('pre').textContent = request.dataset+'\n'+strategies.map((s,i) =>
+          plan.strategies[i]+' · '+JSON.stringify(s.params)).join('\n')
+        showPreview(plan)
         return
       }
       const {run} = await get('/runs',request)
+      history.replaceState(null,'','#run='+run)
       showReports(true)
       window.scrollTo(0,0)
       el('live').checked = true
@@ -296,6 +347,10 @@ function showPreview(data) {
     panel.remove()
   }
   el('close-preview').onclick = () => modal.close()
+  el('confirm-run').onclick = () => {
+    modal.close()
+    el('submit-research').requestSubmit(el('submit-button'))
+  }
   drawGraph(preview,data.tasks,data.edges)
 }
 
@@ -309,7 +364,7 @@ function renderGraph(data, run) {
     grid.replaceChildren()
     if (!data.edges) return
     const panel = el('graph-template').content.firstElementChild.cloneNode(true)
-    panel.querySelector('h3').textContent = data.strategies.length+' 个策略 · 双边框为共享阶段'
+    panel.querySelector('h3').textContent = data.strategies.length+' 个策略'
     panel.querySelector('.graph-canvas').setAttribute('aria-label','全局任务依赖图')
     grid.append(panel)
     view = {panel,run,titles:data.strategies}
@@ -329,6 +384,11 @@ function fitGraph(graph) {
   if (graph.zoom() > 1.35) zoomGraph(graph,1.35/graph.zoom())
 }
 
+function stageState(items) {
+  return ['preview','failed','blocked','running','memory','ready','offline','pending','waiting']
+    .find(state => items.some(t => t.state === state)) || 'done'
+}
+
 function stageGraph(tasks, edges) {
   const groups = new Map()
   const kinds = new Map()
@@ -344,14 +404,52 @@ function stageGraph(tasks, edges) {
   }
   const stages = Array.from(groups, ([kind,items]) => {
     const done = items.filter(t => t.state === 'done').length
-    const state = ['preview','failed','blocked','running','memory','ready','offline','pending','waiting']
-      .find(state => items.some(t => t.state === state)) || 'done'
+    const state = stageState(items)
     const label = items[0].stage_label
     const issue = state === 'failed' || state === 'blocked'
     return {name:kind,kind,state,items,stage_label:label,
       label:label+'\n'+(state==='preview' ? items.length+' 个任务' : issue ? stateLabel[state] : done+' / '+items.length)}
   })
   return {stages,links:Array.from(links.values())}
+}
+
+// When many siblings feed a few reductions, give each reduction one row.
+// Only reposition a complete fork with one source and one destination per child.
+function packBranches(elements,links,columns,distance) {
+  const packed = new Set()
+  const nodes = new Map(elements.map(e => [e.data.id,e]))
+  for (const [d,column] of columns) {
+    if (column.length < 40 || columns.get(d+1)?.length !== 1) continue
+    const source = columns.get(d+1)[0].name
+    const targets = columns.get(d-1) || []
+    const rows = new Map(targets.map(t => [t.name,[]]))
+    for (const {name} of column) {
+      const incoming = links.filter(e => e.target === name)
+      const outgoing = links.filter(e => e.source === name)
+      if (incoming.length !== 1 || incoming[0].source !== source || outgoing.length !== 1 ||
+          !rows.has(outgoing[0].target)) return packed
+      rows.get(outgoing[0].target).push(name)
+    }
+    const width = Math.max(...Array.from(rows.values(),r => r.length))
+    if (width > 12 || width < 3) continue
+    const right = nodes.get(targets[0].name).position.x
+    for (const node of elements) {
+      const depth = distance(node.data.id)
+      if (depth > d) node.position.x -= (width-1)*180+96
+      if (depth < d-1 && columns.get(depth).length === 1) node.position.y = 0
+    }
+    let i = 0
+    for (const [target,row] of rows) {
+      const y = (i++-(rows.size-1)/2)*190
+      nodes.get(target).position.y = y
+      row.forEach((name,j) => {
+        packed.add(name)
+        nodes.get(name).position = {x:right-222-(row.length-1-j)*180,y}
+      })
+    }
+    break
+  }
+  return packed
 }
 
 function stageElements({stages,links}) {
@@ -375,59 +473,189 @@ function stageElements({stages,links}) {
     column.sort((a,b) => a.items[0].selection_no-b.items[0].selection_no)
     // Keep intermediate reductions above direct edges that span several columns.
     const isolated = column.length===1 && height>1 && d>0 && d<columns.size-1
-    const offset = isolated ? -height/2 : -(column.length-1)/2
+    const offset = isolated && height>2 ? -Math.min(2,height/2) : -(column.length-1)/2
     column.forEach((task,i) => elements.push({
-      classes:task.items[0].uses.length>1 ? 'shared' : '',
-      position:{x:-d*174,y:(i+offset)*104},
-      data:{id:task.name,label:task.label,color:stateColor[task.state],task}
+      classes:(task.items[0].uses.length>1 ? 'shared' : '')+(task.members ? ' bundle' : ''),
+      position:{x:-d*176,y:(i+offset)*158},
+      data:{id:task.name,...stageArt(task)}
     }))
   }
+  const packed = packBranches(elements,links,columns,distance)
   const positions = new Map(elements.map(e => [e.data.id,e.position]))
   const top = Math.min(...elements.map(e => e.position.y))-90
   for (const [i,link] of links.entries()) {
     const a = positions.get(link.source), b = positions.get(link.target)
     const dx = b.x-a.x, dy = b.y-a.y
-    const data = {id:'link-'+i,...link}
-    // Route long bypasses above the intermediate columns, in Cytoscape edge coordinates.
-    if (distance(link.source)-distance(link.target)>3) {
-      const bends = [[0,top-a.y+35],[dx,top-a.y+35]]
+    const data = {id:'link-'+i,color:'#b9c3ce',...link}
+    // Use node centers as the coordinate reference for the two horizontal buses.
+    const fork = packed.has(link.target), join = packed.has(link.source)
+    if (fork || join || distance(link.source)-distance(link.target)>3) {
+      const bends = fork ? [[108,0],[108,dy-62],[dx,dy-62]]
+        : join ? [[0,103],[dx-108,103],[dx-108,0]]
+        : [[0,top-a.y+35],[dx,top-a.y+35]]
       data.weights = bends.map(([x,y]) => (x*dx+y*dy)/(dx*dx+dy*dy))
       data.distances = bends.map(([x,y]) => (y*dx-x*dy)/Math.hypot(dx,dy))
-      elements.push({classes:'long',data})
+      elements.push({classes:fork ? 'fork' : join ? 'join' : 'long',data})
     } else {
-      elements.push({data})
+      // Perpendicular offsets give the curve horizontal tangents at both ports.
+      const length = Math.hypot(dx-68,dy)
+      const bend = dy*(dx-68)*.38/length
+      data.curve = [-bend,bend]
+      elements.push({classes:'curve',data})
     }
   }
   return elements
 }
 
+// Refine groups until each member sees the same upstream and downstream
+// groups. A link in this view represents one or more real stage dependencies.
+function overview(plan, expanded) {
+  const ids = new Map(), parents = new Map(), children = new Map()
+  for (const stage of plan.stages) {
+    parents.set(stage.name,[])
+    children.set(stage.name,[])
+  }
+  for (const {source,target} of plan.links) {
+    parents.get(target).push(source)
+    children.get(source).push(target)
+  }
+  const sets = new Map()
+  let partition = new Map(plan.stages.map(({name,items})=>[name,
+    JSON.stringify([items[0].uses,items[0].split_by,children.get(name).length ? '' : name])]))
+  const neighbours = names => [...new Set(names.map(n=>partition.get(n)))].sort()
+  while (true) {
+    const previous = sets.size
+    sets.clear()
+    for (const stage of plan.stages) {
+      const id = stage.name
+      const key = JSON.stringify([partition.get(id),neighbours(parents.get(id)),neighbours(children.get(id))])
+      if (!sets.has(key)) sets.set(key,[])
+      sets.get(key).push(stage)
+    }
+    if (sets.size===previous) break
+    let i = 0
+    for (const group of sets.values()) {
+      for (const m of group) partition.set(m.name,i)
+      i++
+    }
+  }
+  const stages = []
+  let count = 0
+  for (const members of sets.values()) {
+    if (members.length < 2) { stages.push(...members); continue }
+    const name = 'bundle-'+(++count)
+    if (expanded.has(name)) { stages.push(...members); continue }
+    const items = members.flatMap(m=>m.items)
+    for (const m of members) ids.set(m.name,name)
+    const state = stageState(members)
+    const labels = new Set(members.map(m=>m.stage_label.replace(/\d+/g,'').trim()))
+    const same = [...labels][0]
+    const title = labels.size===1 && same && same.length<=7 ? same :
+      members.every(m=>m.stage_label.endsWith('合成')) ? '信号合成' :
+      members.every(m=>m.stage_label.startsWith('标准化')) ? '截面标准化' : '并行计算'
+    const stage_label = title+' · '+members.length+' 项'
+    const status = state==='preview' ? items.length+' 个任务' :
+      ['failed','blocked'].includes(state) ? stateLabel[state] : items.filter(t=>t.state==='done').length+' / '+items.length
+    stages.push({name,members,items,state,stage_label,label:stage_label+'\n'+status})
+  }
+  const edges = new Map()
+  for (const link of plan.links) {
+    const source = ids.get(link.source) || link.source, target = ids.get(link.target) || link.target
+    edges.set(JSON.stringify([source,target]),{source,target})
+  }
+  return {stages,links:[...edges.values()],count}
+}
+
+function navigatorMap(graph,canvas) {
+  function draw() {
+    const b = graph.elements().boundingBox(), v = graph.extent()
+    canvas.hidden = v.x1<=b.x1 && v.y1<=b.y1 && v.x2>=b.x2 && v.y2>=b.y2
+    if (canvas.hidden) return
+    const g = canvas.getContext('2d')
+    const k = Math.min(336/b.w,180/b.h)
+    const x = 180-k*(b.x1+b.x2)/2, y = 102-k*(b.y1+b.y2)/2
+    g.setTransform(1,0,0,1,0,0)
+    g.clearRect(0,0,360,204)
+    g.setTransform(k,0,0,k,x,y)
+    g.fillStyle = '#60958f'
+    graph.nodes().forEach(n=>g.fillRect(n.position('x')-64,n.position('y')-30,128,60))
+    g.lineWidth=3/k
+    g.strokeStyle='#1565bf'
+    g.strokeRect(v.x1,v.y1,v.w,v.h)
+    canvas.onclick = e => {
+      const cx = (360*e.offsetX/canvas.clientWidth-x)/k
+      const cy = (204*e.offsetY/canvas.clientHeight-y)/k
+      graph.pan({x:graph.width()/2-cx*graph.zoom(),y:graph.height()/2-cy*graph.zoom()})
+    }
+  }
+  graph.on('viewport resize',draw)
+  draw()
+}
+
 function drawGraph(view,tasks,edges) {
   const {panel} = view
+  const scope = panel.querySelector('.scope')
+  if (!scope.options.length) {
+    scope.add(new Option('全部策略',''))
+    view.titles.forEach((name,i) => scope.add(new Option((i+1)+' · '+name,i)))
+    scope.hidden = view.titles.length<2
+  }
+  const sourceTasks = tasks
+  scope.onchange = () => {
+    view.full = false
+    view.expanded.clear()
+    drawGraph(view,sourceTasks,edges)
+  }
+  if (scope.value) tasks = tasks.filter(t=>t.uses.includes(Number(scope.value)))
   const total = tasks.reduce((n,t) => n+t.uses.length,0)
-  const saved = total-tasks.length
-  const plan = stageGraph(tasks,edges)
-  panel.querySelector('.graph-summary').textContent = '独立计算 '+total+' → 合并后 '+tasks.length+
-    ' 个任务 · 减少 '+saved+' 个（'+(100*saved/total).toFixed(1)+'%）'
-  panel.querySelector('.stage-counts').textContent = plan.stages.length+' 个阶段 · '+
-    plan.stages.filter(t => t.items[0].uses.length>1).length+' 个共享'+
-    (view.preview ? '' : ' · '+tasks.filter(t => t.state==='running').length+' 组数据计算中')
+  view.plan = stageGraph(tasks,edges)
+  view.expanded ??= new Set()
+  panel.querySelector('.graph-summary').textContent = tasks.length+' 个任务'+
+    (!scope.value && total>tasks.length ? ' · 合并省去 '+(total-tasks.length)+' 个重复任务' : '')
+  // Keep small plans and fault paths individually selectable.
+  const plan = view.full || view.plan.stages.length<15 || tasks.some(t=>t.state==='failed')
+    ? view.plan : overview(view.plan,view.expanded)
+  const fold = panel.querySelector('.graph-fold')
+  fold.hidden = !view.full && !plan.count
+  fold.textContent = view.full || view.expanded.size ? '重新合并分组' : '展开所有分组'
+  fold.onclick = () => {
+    view.full = !view.full && !view.expanded.size
+    view.expanded.clear()
+    drawGraph(view,sourceTasks,edges)
+  }
+  view.expandGroup = id => {
+    // Large columns are laid out alongside their reductions by packBranches.
+    if (plan.stages.find(t=>t.name===id).members.length>=40) view.full = true
+    else view.expanded.add(id)
+    drawGraph(view,sourceTasks,edges)
+  }
+  panel.querySelector('.stage-counts').textContent = view.plan.stages.length+' 个阶段 · '+
+    view.plan.stages.filter(t => t.items[0].uses.length>1).length+' 个共享阶段'+
+    (view.full ? ' · 已展开所有分组' : view.expanded.size ? ' · 已展开 '+view.expanded.size+' 个分组' :
+      plan.count ? ' · 分组概览 · 点击分组查看各阶段的任务' : '')
   if (!view.graph) {
     const canvas = panel.querySelector('.graph-canvas')
     const graph = view.graph = cytoscape({
       container:canvas,
-      elements:stageElements(plan), selectionType:'single',
+      elements:[], selectionType:'single',
       layout:{name:'preset',fit:false}, minZoom:.025,maxZoom:5,
       style:[
-        {selector:'node',style:{shape:'round-rectangle',width:133,height:64,label:'data(label)',
-          'text-valign':'center','font-size':17,'text-wrap':'wrap','text-max-width':124,
-          color:'#173b33','background-color':'data(color)','border-width':1,'border-color':'#7fa49a'}},
-        {selector:'node.shared',style:{'border-style':'double','border-width':6,'border-color':'#368779'}},
-        {selector:'edge',style:{width:1.6,'curve-style':'bezier','target-arrow-shape':'triangle',
-          'line-color':'#82a49a','target-arrow-color':'#82a49a',opacity:.65}},
+        {selector:'node',style:{shape:'round-rectangle',width:68,height:68,label:'data(label)',
+          'text-valign':'bottom','text-margin-y':10,'font-size':14,'font-weight':550,'line-height':1.45,'text-wrap':'wrap','text-max-width':161,
+          color:'#252a32','background-color':'white','background-image':'data(image)','border-width':1.7,'border-color':'data(color)'}},
+        {selector:'node.bundle',style:{'border-style':'dashed','border-width':2}},
+        {selector:'node.shared',style:{'border-style':'double','border-width':5}},
+        {selector:'edge',style:{width:1.6,'curve-style':'unbundled-bezier','target-arrow-shape':'triangle',
+          'source-endpoint':'50% 0%','target-endpoint':'-50% 0%',
+          'line-color':'data(color)','target-arrow-color':'data(color)',opacity:.85}},
+        {selector:'edge.curve',style:{'control-point-weights':[.38,.62],'control-point-distances':'data(curve)'}},
+        {selector:'edge.active',style:{'line-style':'dashed'}},
         {selector:'edge.long',style:{'curve-style':'segments','edge-distances':'endpoints',
           'source-endpoint':'0% -50%','target-endpoint':'0% -50%',
           'segment-distances':'data(distances)','segment-weights':'data(weights)'}},
         {selector:'node:selected',style:{'border-color':'#1048ab','border-width':6}},
+        {selector:'edge.fork, edge.join',style:{'curve-style':'segments','edge-distances':'node-position','source-endpoint':'outside-to-node','target-endpoint':'outside-to-node',
+          'segment-distances':'data(distances)','segment-weights':'data(weights)'}},
         {selector:'edge.highlight',style:{width:3,'line-color':'#176c5e',
           'target-arrow-color':'#176c5e',opacity:1}},
         {selector:'.muted',style:{opacity:.15}}
@@ -437,46 +665,140 @@ function drawGraph(view,tasks,edges) {
       ? document.exitFullscreen() : panel.requestFullscreen()
     panel.querySelector('.graph-zoom-in').onclick = () => zoomGraph(graph,1.3)
     panel.querySelector('.graph-zoom-out').onclick = () => zoomGraph(graph,1/1.3)
+    panel.querySelector('.graph-readable').onclick = () => {
+      const focus = graph.$(':selected')
+      graph.zoom(1).center(focus.length ? focus : graph.elements())
+    }
     panel.querySelector('.graph-fit').onclick = () => fitGraph(graph)
+    panel.querySelector('.graph-export').onclick = () => {
+      const a = node('a','')
+      a.download = 'DAG-'+(view.run || 'preview')+'.png'
+      a.href = graph.png({full:true,bg:'#ffffff',maxWidth:4800,maxHeight:3200})
+      a.click()
+    }
+    navigatorMap(graph,panel.querySelector('.navigator'))
+    graph.on('mouseover','node',e=>highlight(graph,e.target))
+    graph.on('mouseout','node',()=>highlight(graph,graph.$('node:selected')))
     graph.on('select unselect','node',() => showNode(view))
-    view.observer = new ResizeObserver(() => fitGraph(graph))
+    view.observer = new ResizeObserver(() => {
+      if (!canvas.clientWidth) return
+      graph.resize()
+      if (view.restoredWidth === canvas.clientWidth && view.restoredHeight === canvas.clientHeight) {
+        view.restoredWidth = view.restoredHeight = null
+        return
+      }
+      const focus = graph.$('node:selected')
+      if (focus.length) graph.center(focus)
+      else fitGraph(graph)
+    })
     view.observer.observe(canvas)
-    fitGraph(graph)
   }
   const {graph} = view
+  const key = JSON.stringify([scope.value,plan.stages.map(t=>t.name)])
+  if (key!==view.key) {
+    view.key = key
+    view.savedViewport = null
+    graph.$(':selected').unselect()
+    graph.elements().remove()
+    graph.add(stageElements(plan))
+    fitGraph(graph)
+  }
   graph.batch(() => plan.stages.forEach(task => {
     const item = graph.getElementById(task.name)
-    item.data('color',stateColor[task.state])
-    item.data('label',task.label)
-    item.data('task',task)
+    if (item.data('task').label !== task.label || item.data('task').state !== task.state) item.data(stageArt(task))
+    else item.data('task',task)
+    item.incomers('edge').data('color',item.data('color')).toggleClass('active',task.state==='running')
   }))
+  const find = panel.querySelector('.find-error')
+  const failed = plan.stages.find(t=>t.state==='failed')
+  find.hidden = !failed
+  find.onclick = () => {
+    graph.$(':selected').unselect()
+    const focus = graph.getElementById(failed.name).select()
+    graph.zoom(1).center(focus)
+  }
   showNode(view)
+}
+
+function highlight(graph,selected) {
+  graph.batch(() => {
+    graph.elements().removeClass('muted highlight')
+    if (!selected.length) return
+    const branch = selected.predecessors().union(selected).union(selected.successors())
+    branch.edges().addClass('highlight')
+    graph.elements().difference(branch).addClass('muted')
+  })
 }
 
 function showNode(context) {
   const {graph,panel,titles} = context
   const selected = graph.$('node:selected').first()
   const task = selected.length ? selected.data('task') : null
-  graph.batch(() => {
-    graph.elements().removeClass('muted highlight')
-    if (!task) return
-    const branch = selected.predecessors().union(selected)
-    branch.edges().addClass('highlight')
-    graph.elements().difference(branch).addClass('muted')
-  })
+  highlight(graph,selected)
   const detail = panel.querySelector('.node-detail')
-  detail.hidden = !task
-  if (task?.items) {
-    const items = task.items
-    const top = detail.scrollTop
-    const summary = node('strong',task.stage_label+' · '+items[0].uses.map(i => titles[i]).join('、'))
-    const counts = new Map()
-    for (const {state} of items) counts.set(stateLabel[state],(counts.get(stateLabel[state]) || 0)+1)
-    detail.replaceChildren(summary,node('p',Array.from(counts,([label,n]) => label+' '+n+' 组').join(' · ')))
-    showShards(context,detail,items)
-    detail.scrollTop = top
+  const canvas = panel.querySelector('.graph-canvas')
+  if (!task) {
+    detail.hidden = true
+    context.member = context.shard = null
+    if (context.savedViewport) {
+      graph.resize()
+      graph.viewport(context.savedViewport)
+      context.restoredWidth = canvas.clientWidth
+      context.restoredHeight = canvas.clientHeight
+      context.savedViewport = null
+    }
     return
   }
+  if (detail.hidden) {
+    context.savedViewport = {zoom:graph.zoom(),pan:{...graph.pan()}}
+    context.restoredWidth = context.restoredHeight = null
+    detail.hidden = false
+  }
+  const member = task.members?.find(m=>m.name===context.member)
+  const stage = member || task
+  const top = detail.dataset.stage===stage.name ? detail.scrollTop : 0
+  detail.dataset.stage = stage.name
+  const close = node('button','关闭')
+  close.className = 'close-detail'
+  close.onclick = ()=>selected.unselect()
+  detail.replaceChildren(close)
+  if (member) {
+    const back = node('button','‹ 返回'+task.stage_label.split(' · ')[0])
+    back.className = 'group-back'
+    back.onclick = ()=>{context.member=null; showNode(context)}
+    detail.append(back)
+  }
+  const heading = node('h3',stage.stage_label)
+  const owners = node('p',stage.items[0].uses.map(i=>titles[i]).join('、'))
+  owners.className = 'detail-owners'
+  detail.append(heading,owners)
+  if (stage.members) {
+    const count = stage.members.length
+    const done = stage.items.filter(t=>t.state==='done').length
+    const summary = context.preview ? '共 '+stage.items.length+' 个任务' : '已完成 '+done+' / '+stage.items.length+' 个任务'
+    detail.append(node('p',count+' 个并行阶段 · '+summary))
+    for (const m of stage.members) {
+      const btn = node('button',m.stage_label)
+      btn.className = 'member'
+      const progress = m.items.filter(t=>t.state==='done').length
+      const status = node('span',(context.preview ? '' : progress+' / ')+m.items.length+' 个任务  ›')
+      status.style.setProperty('--dot',strokes[m.state] || '#aeb6c3')
+      btn.append(status)
+      btn.onclick = ()=>{
+        context.member = m.name
+        context.shard = null
+        showNode(context)
+      }
+      detail.append(btn)
+    }
+    const layout = node('div','')
+    layout.className = 'group-layout'
+    const expand = node('button',count>=40 ? '在画布上展开所有分组' : '在画布上分开显示这 '+count+' 个阶段')
+    expand.onclick = ()=>context.expandGroup(task.name)
+    layout.append(expand,node('small','会重新排列画布。点击顶部「重新合并分组」可恢复概览。'))
+    detail.append(layout)
+  } else showShards(context,detail,stage.items)
+  detail.scrollTop = top
 }
 
 // Unknown strategy outputs keep their own field names and units.
@@ -566,7 +888,7 @@ function renderResearchResults(data) {
     const wrap = node('div','')
     wrap.className = 'scroll'
     wrap.append(table(['策略','累计收益','最大回撤','年化夏普','日均换手','回测天数'],rows))
-    target.append(wrap)
+    target.append(compareReturns(reports),wrap)
   }
   target.append(...details)
 }
@@ -702,97 +1024,54 @@ function bindFunctionLibrary(entries) {
 }
 
 // Group only the last assignment of each task. A retry can move between machines.
-function renderExecution(data, run, live) {
+function renderExecution(data, run) {
   const panel = el('execution')
   panel.hidden = !data.execution
   if (panel.hidden) return
-  const workerFilter = el('execution-worker'), stateFilter = el('execution-state')
+  const client = el('execution-client'), workerFilter = el('execution-worker'), stateFilter = el('execution-state')
   const search = el('execution-search'), log = el('execution-log')
   if (panel.dataset.run !== run) {
     panel.dataset.run = run
-    workerFilter.value = stateFilter.value = search.value = ''
+    workerColors.clear()
+    client.value = workerFilter.value = stateFilter.value = search.value = ''
     log.scrollTop = 0
   }
-  const hosts = new Map()
-  function machine(host) {
-    if (!hosts.has(host)) hosts.set(host,{workers:new Map(), done:0, total:0})
-    return hosts.get(host)
-  }
-  if (live) for (const h of data.hosts) machine(h.host).capacity = h
   const records = data.tasks.map(task => {
-    const {host,slot,pid,attempts,reason} = data.execution[task.name]
-    const process = host ? 'Worker '+slot+' · PID '+pid : '—'
-    const id = host ? host+'/'+slot+'-'+pid : ''
-    if (host) {
-      const m = machine(host)
-      if (!m.workers.has(id)) m.workers.set(id,{process,slot,done:0,failed:0,active:[],total:0})
-      const w = m.workers.get(id)
-      m.total++
-      w.total++
-      if (task.state==='done') {w.done++; m.done++}
-      if (task.state==='failed') w.failed++
-      if (task.state==='running') w.active.push(task.stage_label+' · '+task.name)
-    }
+    const ex = data.execution[task.name]
     const strategies = task.uses.map(i=>data.strategies[i]).join('、')
-    return {task,host,process,id,attempts,reason,strategies}
+    return {task,...ex,id:ex.host ? processId(ex) : '',strategies}
   })
-  const options = [new Option('全部机器与 Worker','')]
-  const cards = []
-  let count = 0
-  for (const [host,m] of hosts) {
-    const card = node('div',''), head = node('div','')
-    card.className = 'machine'
-    head.className = 'row'
-    const capacity = m.capacity
-    const info = live ? (capacity ? '在线 · '+capacity.slots+' 个槽位 · 可用 '+capacity.memory_mb+' MiB' : '未收到近期资源上报') : '历史批次'
-    head.append(node('strong',host),node('span',info+'　已完成 '+m.done+' / '+m.total))
-    card.append(head)
-    options.push(new Option(host+' · 全部进程',host))
-    const rows = []
-    const workers = [...m.workers].sort((a,b)=>a[1].slot-b[1].slot)
-    for (const [id,w] of workers) {
-      count++
-      options.push(new Option(host+' · '+w.process,id))
-      const status = w.active.length ? '计算中' : live ? '本批次无在算任务' : '已结束'
-      rows.push([w.process,status,w.active.join('、') || '—',w.done+' / '+w.total,w.failed])
-    }
-    if (rows.length) {
-      const wrap = node('div','')
-      wrap.className = 'scroll'
-      const grid = table(['执行进程','本批次状态','当前任务','完成 / 分配','失败'],rows)
-      Array.from(grid.tBodies[0].rows).forEach((row,i)=>{
-        const bar = document.createElement('progress')
-        const {done,total} = workers[i][1]
-        bar.max = total
-        bar.value = done
-        bar.setAttribute('aria-label',rows[i][0]+' 完成任务')
-        row.cells[3].append(bar)
-      })
-      wrap.append(grid)
-      card.append(wrap)
-    }
-    cards.push(card)
+  const ids = [...new Set(records.map(r=>r.id).filter(Boolean))].sort()
+  registerWorkers(ids)
+  pickOptions(client,'全部 Client',[...new Set(ids.map(clientOf))])
+  function updateWorkers() {
+    pickOptions(workerFilter,'全部 Worker',ids.filter(id=>!client.value || clientOf(id)===client.value),
+      workerFilter.value,workerLabel)
   }
-  el('execution-count').textContent = hosts.size+' 台机器 · '+count+' 个进程有任务记录'
-  el('machines').replaceChildren(...cards)
-  const selected = workerFilter.value
-  workerFilter.replaceChildren(...options)
-  if (options.some(o=>o.value===selected)) workerFilter.value = selected
+  updateWorkers()
   function filter() {
     const q = search.value.trim().toLowerCase(), state = stateFilter.value, target = workerFilter.value
     const items = records.filter(({task,host,id,attempts,strategies})=>
-      (!target || target===host || target===id) &&
+      (!client.value || client.value===host) && (!target || target===id) &&
       (!state || (state==='retry' ? attempts>1 : state===task.state)) &&
       (!q || [task.name,task.stage_label,strategies].join(' ').toLowerCase().includes(q)))
     el('execution-total').textContent = items.length+' / '+records.length+' 个任务'
-    const grid = table(['任务编号','计算阶段','机器','执行进程','状态','尝试次数','说明'],
-      items.map(({task,host,process,attempts,reason})=>
-        [task.name,task.stage_label,host || '—',process,stateLabel[task.state],attempts,reason || '—']))
-    Array.from(grid.tBodies[0].rows).forEach((row,i)=>row.dataset.state=items[i].task.state)
+    const grid = table(['任务编号','计算阶段','Worker','状态','尝试次数','说明'],
+      items.map(({task,attempts,reason})=>
+        [task.name,task.stage_label,'',stateLabel[task.state],attempts,reason || '—']))
+    Array.from(grid.tBodies[0].rows).forEach((row,i)=>{
+      const {id,task,reused} = items[i]
+      row.dataset.state = task.state
+      if (id) row.cells[2].append(workerLink(id,()=>showReports(true,'monitor',id)))
+      else row.cells[2].textContent = reused ? '复用结果':'未分配'
+      row.cells[3].className = 'task-state'
+    })
     const top = log.scrollTop
     log.replaceChildren(items.length ? grid : node('p','没有符合条件的任务'))
     log.scrollTop = top
   }
+  client.onchange = () => {workerFilter.value=''; updateWorkers(); log.scrollTop=0; filter()}
+  el('reset-execution').onclick = () => {client.value=stateFilter.value=search.value='';client.onchange()}
   workerFilter.onchange = stateFilter.onchange = search.oninput = ()=>{log.scrollTop=0;filter()}
   filter()
 }
@@ -802,18 +1081,27 @@ function showShards(context, detail, items) {
   grid.className = 'shards'
   info.className = 'shard-info'
   const split = items[0].split_by
+  grid.classList.toggle('date-shards',split==='date')
   const label = split==='date' ? '日期段' : split==='partition' ? '股票分区' : '整体计算'
   const done = items.filter(t=>t.state==='done').length
-  detail.append(node('p',label+' · '+(context.preview ? '计划执行 '+items.length :
-    '已成功 '+done+' / '+items.length)+' 个任务。点击下方小节点查看详情。'),grid,info)
+  const summary = context.preview ? '计划执行 '+items.length : '已完成 '+done+' / '+items.length
+  detail.append(node('p',label+' · '+summary+' 个任务'),info,grid)
   function select(t) {
     context.shard = t.name
     for (const button of grid.children) button.setAttribute('aria-pressed',button.dataset.name===t.name)
     const ex = context.execution?.[t.name]
-    info.replaceChildren(node('strong',t.name+' · '+(t.shard || label)+' · '+stateLabel[t.state]))
+    info.replaceChildren(node('strong',t.name+' · '+stateLabel[t.state]))
     if (!ex) return
-    const assigned = ex.host ? ex.host+' / Worker '+ex.slot+' · PID '+ex.pid : '未分配'
+    const assigned = ex.host ? workerLabel(processId(ex)) : ex.reused ? '已复用':'未分配'
     info.append(node('p',assigned+' · 尝试 '+ex.attempts+' 次'+(ex.reason ? ' · '+ex.reason : '')))
+    if (ex.host) {
+      const link = node('button','查看 Worker 资源 →')
+      link.onclick = async () => {
+        if (document.fullscreenElement) await document.exitFullscreen()
+        showReports(true,'monitor',processId(ex))
+      }
+      info.append(link)
+    }
     if (t.state==='blocked') {
       const causes = context.graph.getElementById(t.kind).predecessors('node')
         .filter(n=>n.data('task').state==='failed')
@@ -834,9 +1122,10 @@ function showShards(context, detail, items) {
   for (const t of items) {
     const name = split==='partition' ? '股票分区 '+t.shard.replace('stock-','') :
       split==='date' ? t.shard.replace('..',' 至 ') : label
-    const btn=node('button',name+' · '+stateLabel[t.state])
+    const btn=node('button',name)
+    btn.append(node('span',stateLabel[t.state]))
     btn.dataset.name=t.name
-    btn.style.backgroundColor=stateColor[t.state]
+    btn.style.setProperty('--dot',strokes[t.state] || '#aeb6c3')
     btn.onclick=()=>select(t)
     grid.append(btn)
   }

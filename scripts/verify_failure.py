@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 from time import monotonic, sleep
 
-from quant.common.network import request
+from quant.client.http_client import request
 from quant.data import repository
 
 ROOT = Path(__file__).resolve().parents[1] / "examples"
