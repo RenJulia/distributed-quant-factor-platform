@@ -54,7 +54,9 @@ button.primary:hover:not(:disabled),#side #edit-tab:hover,#connect:hover{backgro
 .actions small{margin:0 auto 0 0}
 dialog{border-radius:12px}
 #examples{width:min(500px,95vw)}
-#examples>*+*,#confirm-run{margin-top:14px}
+#examples>*+*{margin-top:14px}
+#preview-modal>.row>.toolbar{display:grid;grid-template-columns:repeat(2,1fr)}
+#preview-modal>.row button{padding-inline:16px}
 #source-modal pre,#review pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto}
 #reports{padding:18px 2.5%}
 #reports section{padding:0;box-shadow:none;border:none}

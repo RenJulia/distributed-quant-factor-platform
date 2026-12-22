@@ -106,7 +106,7 @@ class AlphaRotationTests(TestCase):
         self.params = self.impl.prepare({})
 
     def test_window_lag_and_partition_independence(self):
-        n = 90
+        n = 270
         def bars(code, scale):
             prices = [scale * (100+i+i%3) for i in range(n)]
             return pl.DataFrame(dict(instrument_id=[code]*n, trade_date=list(map(str,range(100,100+n))),
@@ -118,8 +118,8 @@ class AlphaRotationTests(TestCase):
         # Run every declared feature branch on the same preprocessed partition.
         params = self.impl.prepare({"expanded":1})
         stages = Workflow(self.impl).build(params)
-        self.assertEqual(sum(stage["method"]=="single" for stage in stages.values()),106)
-        self.assertEqual(len(stages),136)
+        self.assertEqual(sum(stage["method"]=="single" for stage in stages.values()),158)
+        self.assertEqual(len(stages),188)
         values = {"bars": a}
         for name, stage in stages.items():
             args = {k:values[v] for k,v in stage["inputs"].items()}
@@ -128,7 +128,7 @@ class AlphaRotationTests(TestCase):
                 break
         from polars.testing import assert_frame_equal
         assert_frame_equal(values[name], expected)
-        self.assertEqual(expected.height, n-61)
+        self.assertEqual(expected.height, n-241)
         self.assertEqual(expected.width, 7)
         self.assertTrue(expected.select(pl.all().exclude("instrument_id","trade_date").is_finite().all()).row(0)
                         == (True,)*5)
@@ -137,6 +137,34 @@ class AlphaRotationTests(TestCase):
         actual = self.impl.compute(pl.concat([bars("B", 2.), a]), self.params)
         self.assertTrue(actual.filter(pl.col("instrument_id")=="A").equals(expected))
         self.assertTrue(self.impl.compute(a.filter(pl.col("trade_date")!="150"), self.params).is_empty())
+
+    def test_daily_and_minute_158_same_bars(self):
+        # 把同一组 241 根线分别解释为日线和分钟线，独立核对全部因子。
+        from datetime import datetime, timedelta
+        import numpy as np
+        from examples.subtasks.alpha_rotation import WINDOWS, features, candle_features
+        from examples.subtasks.minute_alpha_rotation import STRATEGY, window
+
+        rng = np.random.default_rng(42)
+        price = 10 + rng.normal(0, .02, 241).cumsum()
+        volume = rng.integers(0, 3000, 241)
+        volume[18:22] = 0
+        bars = pl.DataFrame(dict(
+            instrument_id=["A"]*241, trade_date=[str(i) for i in range(100,341)],
+            _previous_session=[str(i) for i in range(99,340)], open=price-.01,
+            close=price, high=price+.02, low=price-.03, volume=volume,
+            amount=price*volume, ambiguous=[False]*241))
+        daily = self.impl.inputs(bars, self.params)
+        start = datetime(2025, 1, 2, 9, 30)
+        minutes = bars.with_columns(
+            trade_date=pl.lit("2025-01-02"), adjusted_close=pl.col("close"),
+            timestamp=pl.Series([start+timedelta(minutes=i if i<=120 else i+90) for i in range(241)]))
+        def check(exprs, reference):
+            got = daily.select([x.alias(str(i)) for i,x in enumerate(exprs)]).row(-1)
+            np.testing.assert_allclose(got, reference, rtol=1e-7, atol=1e-9)
+        check(candle_features(), STRATEGY.candle(minutes, {}).row(0)[5:])
+        for n in WINDOWS:
+            check([x for family in features(n).values() for x in family], window(minutes,n).row(0)[2:])
 
     def test_near_ties_are_resolved_by_stock_id(self):
         data = pl.DataFrame(dict(trade_date=["01"]*2, instrument_id=["B","A"],
@@ -149,7 +177,7 @@ class AlphaRotationTests(TestCase):
     def test_exposure_and_trading_limit(self):
         from examples.subtasks.alpha_rotation import WINDOWS, features, candle_features, WEIGHTS
         count = sum(len(xs) for n in WINDOWS for xs in features(n).values())
-        self.assertEqual(count + len(candle_features()), 106)
+        self.assertEqual(count + len(candle_features()), 158)
         self.assertAlmostEqual(sum(WEIGHTS.values()), 1.)
         data = pl.DataFrame(dict(trade_date=["01"]*4+["02"]*4,
                                  instrument_id=list("ABCDCDAB"), score=[4,3,2,1]*2))
@@ -237,3 +265,83 @@ class StrategyGuideTests(TestCase):
         self.assertEqual(view["tasks"], [dict(name="s1/report", state="failed")])
         self.assertNotIn("private", str(view))
         self.assertEqual(detail["tasks"][0]["worker"], "host")
+
+
+class MinuteStrategyTests(TestCase):
+    def test_frequency_and_session_alignment(self):
+        source = (EXAMPLES.parent / "subtasks/minute_rotation.py").read_text()
+        impl = strategy(source)
+        blocks = {"stock-1":{"market":"cn_1min"}}
+        days = ["2025-01-02","2025-01-03","2025-01-06","2025-01-07"]
+        with patch.object(planner, "catalog", return_value={"fields":impl.market_fields}):
+            planner.build([dict(source=source)],blocks,days,"minute")
+            old = (EXAMPLES.parent / "subtasks/qlib_topk.py").read_text()
+            with self.assertRaisesRegex(ValueError, "timestamp"):
+                planner.build([dict(source=old)],blocks,days,"minute")
+        with patch.object(planner, "catalog", return_value={"fields":["close"]}):
+            with self.assertRaisesRegex(ValueError, "timestamp"):
+                planner.build([dict(source=source)],["stock-1"],days,"day")
+        daily = pl.DataFrame(dict(instrument_id=["X"]*3, trade_date=[days[0],days[1],days[3]],
+                                  prev=[None,days[0],days[2]],price=[10.,11.,12.],
+                                  bars=[241]*3, momentum=[1.,2.,3.],risk=[1.]*3,
+                                  tail=[1.]*3,premium=[1.]*3))
+        signals = impl.lag(daily,{})
+        self.assertEqual(signals.select("trade_date","momentum").rows(),[(days[1],1.)])
+        returns = impl.prices(daily,{})["realized"].to_list()
+        self.assertAlmostEqual(returns[0],.1)
+        self.assertEqual(returns[1:],[None,None])
+
+    def test_minute_import_preserves_time_and_checks_close(self):
+        from datetime import datetime
+        from scripts.prepare_minute import minute_frame
+        times = [datetime(2025,1,2,h,m) for h,m in [(9,30),(9,31),(12,0),(15,0)]]
+        bars = pl.DataFrame(dict(symbol=["600004"]*4,exchange=["SH"]*4,timestamp=times,
+                                 open=[10.]*4,high=[10.]*4,low=[10.]*4,close=[10.]*4,
+                                 volume=[100]*4,turnover=[1000.]*4))
+        daily = pl.DataFrame(dict(trade_date=["2025-01-02"],adjusted_close=[5.],factor=[.5]))
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "bars.parquet"
+            bars.write_parquet(path)
+            frame,audit = minute_frame(path,"SH600004",daily)
+            self.assertEqual(audit["rejected"],1)
+            self.assertEqual(frame["adjusted_close"].to_list(),[None,None,5.])
+            self.assertEqual(frame["timestamp"].to_list(),[times[0],times[1],times[3]])
+            pl.concat([bars,bars]).write_parquet(path)
+            with self.assertRaisesRegex(ValueError,"重复"):
+                minute_frame(path,"SH600004",daily)
+
+    def test_minute_alpha_branches_and_lag(self):
+        from datetime import datetime, timedelta
+        source = (EXAMPLES.parent / "subtasks/minute_alpha_rotation.py").read_text()
+        impl = strategy(source)
+        stages = Workflow(impl).build(impl.prepare({}))
+        roots = [s for s in stages.values() if "bars" in s["inputs"].values()]
+        self.assertEqual([s["method"] for s in roots], ["panel"])
+        self.assertTrue(all(s["by"] == "partition" for s in roots))
+        frames = []
+        for day in (2, 3, 5):
+            start = datetime(2025, 1, day, 9, 30)
+            times = [start + timedelta(minutes=i if i <= 120 else i+90) for i in range(241)]
+            price = [10. + i/100 if day == 2 else 11. for i in range(241)]
+            frames.append(pl.DataFrame(dict(
+                instrument_id=["A"]*241, trade_date=[str(start.date())]*241,
+                _previous_session=[str(start.date()-timedelta(days=1))]*241,
+                timestamp=times, open=price, close=price, high=price, low=price,
+                adjusted_close=[None]*240+[price[-1]], volume=[1]*241, amount=price)))
+        data = pl.concat(frames)
+        base = impl.candle(data, {})
+        branches = {f"m{n}": getattr(impl, f"m{n}")(data, {}) for n in (5, 15, 30, 60, 240)}
+        signals = impl.align(base, {}, **branches)
+        params = impl.prepare({})
+        panel = impl.panel(data, params)
+        expected = impl.match(impl.select(signals, params), impl.prices(base, params), params)
+        actual = impl.rank_match(panel, params)
+        self.assertTrue(actual.sort("trade_date").equals(expected.sort("trade_date")))
+        self.assertEqual(actual.height, 3)
+        self.assertEqual(signals.shape, (1, 160))
+        self.assertEqual(signals["trade_date"][0], "2025-01-03")
+        self.assertAlmostEqual(signals["roc_5"][0], 12.40/12.35-1)
+        self.assertAlmostEqual(signals["roc_240"][0], .24)
+        self.assertTrue(branches["m5"].select(pl.exclude("instrument_id","trade_date").is_finite().all()).row(0).count(True) == 29)
+        with self.assertRaisesRegex(ValueError, "241"):
+            impl.candle(data.slice(1), {})

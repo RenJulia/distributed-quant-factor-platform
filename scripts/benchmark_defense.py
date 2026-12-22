@@ -14,7 +14,8 @@ alpha, regime = "alpha_rotation", "regime_rotation"
 groups = dict(A=independent, B1=[alpha], B2=[regime], C1=independent+basic,
               C2=[alpha, "qlib_topk", regime])
 sources = {p.stem:p.read_text() for p in Path("examples").glob("*/*.py")}
-output = Path("data/defense-results.json")
+alpha_only = "--alpha-only" in sys.argv[2:]
+output = Path("data/defense-alpha158.json" if alpha_only else "data/defense-results.json")
 
 
 def run(tmp, path):
@@ -27,6 +28,8 @@ def run(tmp, path):
         body = dict(dataset="benchmark",strategies=[dict(source=sources[name],
                     params={"expanded":1} if expanded else {}) for name in names])
         row = measure(url,body,count)
+        if len(row["assignments"]) != count:
+            raise RuntimeError(row["assignments"])
         folder = tmp/"results"/row["run"]
         size = sum(f.stat().st_size for f in folder.rglob("*.parquet"))
         row.update(case=key,repeat=repeat,bytes=size,names=names)
@@ -42,18 +45,18 @@ def run(tmp, path):
             shutil.rmtree(folder)
     with master() as url:
         for r in range(1,6):
-            order = list(groups)
+            order = ["B1", "C2"] if alpha_only else list(groups)
             for key in order[r-1:]+order[:r-1]:
                 for n in ((1,4) if r%2 else (4,1)):
                     trial(key,n,r,groups[key])
             # One measurement per unique strategy; both serial scenarios reuse matching timings.
-            for name in independent+basic:
+            for name in ([] if alpha_only else independent+basic):
                 trial(name,1,r,[name])
         def speed(k):
             def med(n):
                 return median(t["seconds"] for t in trials if t["case"]==k and t["workers"]==n)
             return med(1)/med(4)
-        best = max(groups,key=speed)
+        best = "B1" if alpha_only else max(groups,key=speed)
         info["scaling"] = best
         for r in range(1,6):
             for n in ((2,3,6,8) if r%2 else (8,6,3,2)):

@@ -16,6 +16,7 @@ def build(selections, blocks, days, dataset_version, *, prepared_indices=()):
     plan = dict(selections=[], stages={}, dates=ranges, dataset_version=dataset_version)
     stages, shared = plan["stages"], {}
     available = None
+    minute = isinstance(blocks, dict) and any(b.get("market") == "cn_1min" for b in blocks.values() if isinstance(b, dict))
     for ix, selection in enumerate(selections):
         source, params = selection["source"], selection.get("params", {})
         if not isinstance(params, dict):
@@ -23,6 +24,8 @@ def build(selections, blocks, days, dataset_version, *, prepared_indices=()):
         # 获取策略员上传的策略对象
         impl = strategy(source)
         fields = required_fields(impl)
+        if minute and "timestamp" not in fields:
+            raise ValueError("分钟行情需要在 market_fields 声明 timestamp，请载入分钟量价轮动示例或选择日线行情")
         if fields:
             if available is None:
                 available = set(catalog(dataset_version).get("fields", {}))
@@ -39,6 +42,8 @@ def build(selections, blocks, days, dataset_version, *, prepared_indices=()):
         # 创建worflow，建图
         for local, stage in Workflow(impl).build(prepared).items():
             stage["inputs"] = {arg: aliases[ref] for arg, ref in stage["inputs"].items()}
+            if minute and "bars" in stage["inputs"].values() and ("public" in stage or local=="report"):
+                raise ValueError("分钟行情请先用策略自定义方法按股票分区处理，再调用日线算子")
             key = f"g{len(stages)+1}"
             
             if "public" in stage:

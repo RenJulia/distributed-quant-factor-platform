@@ -83,6 +83,7 @@ function renderFields() {
   el('field-count').textContent = fields.length ? rows.length+' / '+fields.length+' 个字段' : ''
   el('field-info').textContent = !fields.length ? (el('field-market').value ?
     '该版本未提供完整行情字典。' : '连接平台后即可浏览各市场的行情字段。') :
+    fields.some(f=>f.name==='timestamp') ? '1 分钟未复权行情。成交量为股，成交额为元。先按股票和时间戳处理，再聚合成日线。' :
     rows.length ? '原始行情和 clean 清洗结果中，volume 表示成交量，amount 表示成交额。' : '没有匹配的字段，请更换关键词。'
   const list = el('field-list')
   list.replaceChildren()
@@ -91,18 +92,34 @@ function renderFields() {
   list.scrollTop = 0
 }
 
+function marketLabel(id) {
+  const pool = id.match(/^(中证|沪深)(\d+)-固定池\d{8}(?:-(\d+分钟)(?:-\d{6}至\d{6})?)?$/)
+  if (pool) return pool[1]+' '+pool[2]+' · '+(pool[3]?.replace('分钟',' 分钟') || '日线')
+  return id === 'brazil-v1' ? '巴西股票 · 日线' : id
+}
+
 function fillDatasets(datasets) {
-  el('field-market').replaceChildren(...datasets.map(d => {
-    const opt = new Option(d.id, d.id)
+  const labels = datasets.map(d => marketLabel(d.id))
+  // 多个版本同名时保留完整编号，避免选错数据。
+  function marketOption(d, i) {
+    const label = labels[i]
+    const option = new Option(labels.indexOf(label) === labels.lastIndexOf(label) ? label : d.id, d.id)
+    option.title = d.id
+    return option
+  }
+  el('field-market').replaceChildren(...datasets.map((d,i) => {
+    const opt = marketOption(d,i)
     opt.fields = d.fields
     return opt
   }))
   el('open-fields').disabled = !datasets.length
   const select = el('datasets')
   const previous = select.value
-  select.replaceChildren(...datasets.map(d => {
-    const option = new Option(d.id+' · '+d.stocks+' 个标的',d.id)
+  select.replaceChildren(...datasets.map((d,i) => {
+    const option = marketOption(d,i)
+    option.dataset.stocks = d.stocks
     option.dataset.asof = d.asof
+    option.dataset.minute = d.fields.some(f=>f.name==='timestamp')
     return option
   }))
   if (datasets.some(d => d.id === previous)) select.value = previous
@@ -165,9 +182,19 @@ function bindResearchForm() {
   el('datasets').onchange = () => {
     const note = el('market-note')
     const selected = el('datasets').selectedOptions[0]
+    const minute = selected?.dataset.minute==='true'
+    const examples = el('example-group')
+    for (const option of examples.options) option.disabled = option.value.startsWith('minute')!==minute
+    if (minute && !examples.value.startsWith('minute')) examples.value = 'minute_alpha'
+    if (!minute && examples.value.startsWith('minute')) examples.value = 'stock'
+    el('download-template').hidden = minute
     note.hidden = !selected?.value
-    note.textContent = note.hidden ? '' : '行情截至 ' + selected.dataset.asof +
-      (selected.value.includes('固定池') ? '。固定池日期为名单快照日。历史回测沿用同一名单，可能有幸存者偏差。' : '')
+    el('datasets').title = selected?.value || ''
+    note.textContent = note.hidden ? '' : [
+      selected.dataset.stocks+' 个标的 · 截至 '+selected.dataset.asof,
+      minute && '价格未复权，请使用分钟策略',
+      selected.value.includes('固定池') && '固定股票池回测可能存在幸存者偏差'
+    ].filter(Boolean).join('。')+'。'
     updateActions()
   }
   let active
@@ -243,7 +270,7 @@ function bindResearchForm() {
     }
     const stocks = await get('/stock-examples')
     // 保留原来可与 3 份独立策略同批提交的 5 份示例。
-    const rotation = ['regime_rotation.py', 'alpha_rotation.py']
+    const rotation = ['regime_rotation.py', 'alpha_rotation.py', 'minute_rotation.py', 'minute_alpha_rotation.py']
     if (group === 'ensemble') return ['alpha_rotation.py','qlib_topk.py','regime_rotation.py']
       .map(file=>stocks.find(([name])=>name===file)).filter(Boolean)
     if (group === 'stock') return stocks.filter(([name]) => !rotation.includes(name))

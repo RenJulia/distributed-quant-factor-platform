@@ -1,4 +1,4 @@
-"""Daily bar interface shared by importers, planning and the research guide."""
+"""Market bar interface shared by importers, planning and the research guide."""
 import polars as pl
 
 from . import storage
@@ -31,6 +31,11 @@ def standardize(frame, market):
 def dictionary(source):
     manifest = storage.catalog(source)
     market = manifest.get("market")
+    if market == "cn_1min":
+        descriptions = {**_COMMON, "timestamp":"分钟时间戳（北京时间，含 09:30 开盘记录）",
+                        "volume":"该分钟成交量（股）", "amount":"该分钟成交额（元）",
+                        "adjusted_close":"经原价核对的 Qlib 复权日收盘价，仅在 15:00 提供，其余为空"}
+        return [{"name":k, "type":v, "description":descriptions[k]} for k,v in manifest["fields"].items()]
     if market not in _EXTRA:
         return []
     descriptions = {**_COMMON, **_EXTRA[market]}

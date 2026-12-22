@@ -243,10 +243,12 @@ dialog::backdrop{background:#14283d66}
 <dialog id="examples"><div class="row"><h2>选择示例策略</h2><button onclick="this.closest('dialog').close()">关闭</button></div>
 <select id="example-group" aria-label="示例策略分类">
 <option value="stock">带子任务 · 5 份因子与轮换策略</option>
+<option value="minute_alpha">分钟 Alpha158 · 5 个窗口与 158 个特征</option>
+<option value="minute">分钟量价轮动 · 仅限中证500分钟行情</option>
 <option value="regime">市场风格轮动 · 15 条因子分支</option>
 <option value="mixed">混合演示 · 3 份独立策略与 5 份因子策略</option>
-<option value="ensemble">联合演示 · 风格轮动、106 特征与 TopK</option>
-<option value="alpha">复杂轮动 · 106 个特征（中证 500 或沪深 300）</option>
+<option value="ensemble">联合演示 · 风格轮动、日频 Alpha158 与 TopK</option>
+<option value="alpha">复杂轮动 · 日频 Alpha158（中证 500 或沪深 300）</option>
 <option value="independent">独立策略 · 3 份独立回测</option>
 </select>
 <button type="button" id="demo-strategy" disabled>载入示例策略</button>
@@ -340,7 +342,8 @@ dialog::backdrop{background:#14283d66}
         return {"收盘高于开盘的记录数": sum(data)}
 
 STRATEGY = MyStrategy()</pre></details>
-<p><code>market_fields</code> 可选。省略时，自定义方法读取全部行情列。声明后只读取所选字段，并自动带上股票标识和交易日期。</p>
+<p>分钟策略须在 <code>market_fields</code> 中声明 <code>timestamp</code>，先用自己的方法按股票分区处理。日内唯一键是股票和时间戳。一天可含 09:30 开盘记录和 240 根分钟线。汇总到每日一行后再按日排名。可从「载入示例」查看分钟量价轮动源码。</p>
+<p>日线策略的 <code>market_fields</code> 可选。省略时，自定义方法读取全部行情列。声明后只读取所选字段，并自动带上股票标识和交易日期。</p>
 </div>
 <div class="guide-page" id="library" hidden>
 <h3>选择一个函数，查看输入、输出和写法</h3>

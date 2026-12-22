@@ -2,11 +2,12 @@
 特征思路见 https://github.com/microsoft/qlib/blob/main/qlib/contrib/data/loader.py
 涨跌幅占比参考 TA-Lib RSI，采用等权滚动窗口而非 Wilder 平滑。
 """
+import numpy as np
 import polars as pl
 from quant.api import DAY, ID, KEYS, Portfolio, clean, combine, forward
 
 PARAMETER_SCHEMA = {
-    "title": "多周期量价轮动 · 106 特征",
+    "title": "日频 Alpha158 · 多周期轮动",
     "fields": {
         "expanded": {"label":"逐因子建图（0 合并，1 展开）","type":"integer","default":0,"min":0,"max":1},
         "top": {"label":"目标持股数","type":"integer","default":30,"min":1,"max":200},
@@ -15,70 +16,94 @@ PARAMETER_SCHEMA = {
     }
 }
 
-WINDOWS = (5, 10, 20, 30, 60)
+WINDOWS = (5, 15, 30, 60, 240)
 WEIGHTS = {"trend": .35, "range": .20, "risk": .20, "flow": .15, "candle": .10}
-
-
 LABELS = {
-    "trend": ("动量", "均线偏离", "趋势斜率", "趋势相关", "涨跌强度"),
-    "range": ("距高点", "距低点", "区间位置", "高分位偏离", "低分位偏离"),
-    "risk": ("波动率", "下行风险", "振幅", "相对波动", "量加权波动"),
-    "flow": ("量增强度", "成交量波动", "量价相关", "涨跌量相关", "成交额方向"),
-    "candle": ("实体收益", "日振幅", "实体占比", "上影线", "下影线", "收盘位置"),
+    "trend": ("动量", "均线偏离", "趋势斜率", "趋势拟合", "末端残差", "涨跌强度", "涨跌广度"),
+    "range": ("距高点", "距低点", "区间位置", "高分位偏离", "低分位偏离", "价格排名", "高点时序", "低点时序"),
+    "risk": ("波动率", "下行风险", "相对波动", "振幅", "趋势噪声", "量加权风险"),
+    "flow": ("相对成交量", "成交量波动", "量价相关", "涨跌量相关", "量增强度", "成交额方向", "均价偏离", "非流动性"),
+    "candle": ("实体收益", "全段振幅", "实体占比", "上影线", "下影线", "上影占比", "下影占比",
+               "影线差", "收盘位置", "前半段收益", "后半段收益", "末30日量占比", "活跃占比"),
 }
 FAMILY = {"trend":"趋势", "range":"区间", "risk":"风险", "flow":"量价", "candle":"K线"}
 
 
+def ratio(x, y):
+    return pl.when(y != 0).then(x / y).otherwise(0.)
+
+
+def extreme_time(x, n, high):
+    # 与分钟版一样，并列极值取最早的一个。每次只处理一只股票。
+    def rolling(series):
+        values = series.to_numpy()
+        out = np.full(len(values), np.nan)
+        if len(values) >= n:
+            view = np.lib.stride_tricks.sliding_window_view(values, n)
+            out[n-1:] = (np.argmax if high else np.argmin)(view, axis=1) / n
+        return pl.Series(out)
+    return x.map_batches(rolling, return_dtype=pl.Float64)
+
+
 def features(n):
-    """每个窗口输出四组各五个有方向的特征。所有滚动计算都在单只股票内。"""
+    """与分钟策略 window 同序。n 根日线的收益需要额外一根基准线。"""
     c, h, l, v, r, dv, amount = (
         pl.col(k) for k in ("close", "high", "low", "volume", "ret", "dv", "amount"))
 
     def mean(x):
         return x.rolling_mean(n)
 
-    def ratio(a, b):
-        return a / (b + 1e-12)
+    def std(x):
+        return x.rolling_std(n, ddof=0)
+
+    def corr(x, y):
+        cov = pl.rolling_cov(x, y, window_size=n, ddof=0)
+        valid = (x.rolling_max(n) > x.rolling_min(n)) & (y.rolling_max(n) > y.rolling_min(n))
+        return pl.when(valid).then(ratio(cov, std(x)*std(y)).clip(-1, 1)).otherwise(0.)
 
     high, low = h.rolling_max(n), l.rolling_min(n)
-    sigma = r.rolling_std(n)
-    delta = c.diff()
-    # 线性趋势的相关系数与斜率，时间序号只在本股票内递增。
     t = pl.int_range(pl.len()).cast(pl.Float64)
-    cov = pl.rolling_cov(c, t, window_size=n)
-    var_t = n * (n + 1) / 12
+    var_t = (n*n-1) / 12
+    slope = pl.rolling_cov(c, t, window_size=n, ddof=0) / var_t
+    slope = pl.when(c.rolling_max(n) > c.rolling_min(n)).then(slope).otherwise(0.)
+    trend = ratio(slope * var_t**.5, std(c)).clip(-1, 1)
+    # 最小二乘残差方差 = 价格方差 - 斜率² × 时间方差。
+    noise = (c.rolling_var(n, ddof=0) - slope**2 * var_t).clip(lower_bound=0).sqrt()
     return {
         "trend": [
-            c / c.shift(n) - 1, c / mean(c) - 1,
-            cov / var_t * n / c, ratio(cov, c.rolling_std(n) * var_t**.5),
-            ratio(mean(delta), mean(delta.abs())),
+            c / c.shift(n) - 1, c / mean(c) - 1, slope / c, trend * trend.abs(),
+            (c - mean(c) - slope * ((n-1)/2)) / c, ratio(mean(r), mean(r.abs())), mean(r.sign()),
         ],
         "range": [
-            (c / high - 1), (c / low - 1),
-            ratio(c - low, high - low) - .5,
+            c / high - 1, c / low - 1, ratio(c-low, high-low),
             c / c.rolling_quantile(.8, interpolation="linear", window_size=n) - 1,
             c / c.rolling_quantile(.2, interpolation="linear", window_size=n) - 1,
+            (c.rolling_rank(n, method="min").cast(pl.Float64)-1)/n,
+            extreme_time(h, n, True), -extreme_time(l, n, False),
         ],
         "risk": [
-            -sigma, -mean(r.clip(upper_bound=0).pow(2)).sqrt(),
-            -mean((h - l) / c), -c.rolling_std(n) / c,
-            -ratio((r.abs() * v).rolling_std(n), mean(r.abs() * v)),
+            -std(r), -mean(r.clip(upper_bound=0).pow(2)).sqrt(), -std(c)/c,
+            -mean((h-l)/c), -noise/c, -ratio(mean(r.abs()*v), mean(v)),
         ],
         "flow": [
-            ratio(mean(dv), mean(dv.abs())),
-            -ratio(v.rolling_std(n), mean(v)),
-            pl.rolling_corr(c, v.log1p(), window_size=n),
-            pl.rolling_corr(r, pl.col("log_volume_change"), window_size=n),
-            ratio(mean(r.sign() * amount), mean(amount)),
+            ratio(v, mean(v)), -ratio(std(v), mean(v)), corr(c, v.log1p()), corr(r, dv),
+            ratio(mean(dv), mean(dv.abs())), ratio(mean(r.sign()*amount), mean(amount)),
+            ratio(c*mean(v)-mean(amount), mean(amount)), -ratio(mean(r.abs()), mean(amount)),
         ],
     }
 
 
 def candle_features():
-    o, h, l, c = (pl.col(k) for k in ("open", "high", "low", "close"))
-    width = h - l + 1e-12
-    return [(c-o)/o, -(h-l)/o, (c-o)/width, -(h-pl.max_horizontal(o,c))/width,
-            (pl.min_horizontal(o,c)-l)/width, (2*c-h-l)/width]
+    # 一天 241 条分钟记录映射到滚动 241 根日线，首尾均包含。
+    o, h, l, c, v = (pl.col(k) for k in ("open", "high", "low", "close", "volume"))
+    o, h, l = o.shift(240), h.rolling_max(241), l.rolling_min(241)
+    width, body = h-l, c-o
+    upper, lower = h-pl.max_horizontal(o,c), pl.min_horizontal(o,c)-l
+    mid = c.shift(120)
+    return [body/o, -width/o, ratio(body, width), -upper/o, lower/o, -ratio(upper, width),
+            ratio(lower, width), (lower-upper)/o, ratio(lower-upper, width), mid/o-1, c/mid-1,
+            ratio(v.rolling_sum(30), v.rolling_sum(241)), (v > 0).cast(pl.Float64).rolling_mean(241)]
+
 
 
 class AlphaRotation(Portfolio):
@@ -107,7 +132,7 @@ class AlphaRotation(Portfolio):
                         self.blend, by="partition", label=(f"{n}日" if n else "") + FAMILY[key]+"合成")
             groups = combine(base=base, **blocks).apply(self.aggregate, by="partition", label="跨周期五组信号")
         else:
-            groups = data.apply(self.compute, by="partition", label="106 特征与五组信号")
+            groups = data.apply(self.compute, by="partition", label="158 特征与五组信号")
         scores = groups.apply(self.score, by="date", label="截面排序与加权")
         picks = scores.apply(self.rotate, by="all", label="跨日限额轮动")
         prices = data.apply(clean, by="partition", label="日收益清洗")
@@ -117,13 +142,13 @@ class AlphaRotation(Portfolio):
 
     def inputs(self, data, params):
         valid = [pl.col(k).is_finite() & (pl.col(k) > 0)
-                 for k in ("open", "high", "low", "close", "volume", "amount")]
+                 for k in ("open", "high", "low", "close")]
+        valid.extend(pl.col(k).is_finite() & (pl.col(k) >= 0) for k in ("volume", "amount"))
         df = data.filter(~pl.col("ambiguous") & pl.all_horizontal(valid)).sort(KEYS)
         adjacent = pl.col(DAY).shift().over(ID) == pl.col("_previous_session")
         df = df.with_columns(
             ret=pl.col("close").pct_change().over(ID),
-            dv=pl.col("volume").diff().over(ID),
-            log_volume_change=pl.col("volume").log1p().diff().over(ID),
+            dv=pl.col("volume").log1p().diff().over(ID),
             gap=(~adjacent.fill_null(False)).cast(pl.Int32))
         return df
 
@@ -131,13 +156,13 @@ class AlphaRotation(Portfolio):
         (name, df), = inputs.items()
         key, n, j = name.split("_")
         expr = (candle_features()[int(j)] if key == "candle"
-                else features(int(n))[key][int(j)].over(ID))
+                else features(int(n))[key][int(j)]).over(ID)
         # 同一分区所有分支只做逐行投影，不改变排序和行数。
         return df.select(expr.alias("value"))
 
     def blend(self, params, **signals):
         values = []
-        for name in sorted(signals):
+        for name in sorted(signals, key=lambda k: int(k.split("_")[-1])):
             col = signals[name]["value"].alias(name)
             values.append(col if name.startswith("candle_") else col.fill_nan(0).arctan())
         return pl.DataFrame(values).select(pl.mean_horizontal(pl.all()).alias("value"))
@@ -151,7 +176,7 @@ class AlphaRotation(Portfolio):
 
     def compute(self, data, params):
         df = self.inputs(data, params)
-        # 按窗口逐批计算，避免把 106 列中间值写入共享目录。
+        # 按窗口逐批计算，避免把 158 列中间值写入共享目录。
         groups = {}
         for n in WINDOWS:
             block = features(n)
@@ -163,14 +188,15 @@ class AlphaRotation(Portfolio):
                 value = frame.select(pl.mean_horizontal(
                     [pl.col(k).fill_nan(0).arctan() for k in cols]).alias(key))[key]
                 groups[key] = groups.get(key, 0) + value / len(WINDOWS)
-        groups["candle"] = df.select(pl.mean_horizontal(candle_features()).alias("candle"))["candle"]
+        groups["candle"] = df.select(pl.mean_horizontal([x.over(ID) for x in candle_features()]).alias("candle"))["candle"]
         return self.lag(df, groups)
 
     def lag(self, df, groups):
         # T 日收盘选股只用截至 T-1 的信号。要求连续交易且具备完整最长窗口。
         return (df.with_columns(**groups)
                 .with_columns([pl.col(k).shift().over(ID).alias(k) for k in WEIGHTS])
-                .filter(pl.col("gap").rolling_sum(max(WINDOWS)+1).over(ID) == 0)
+                .filter(pl.col("gap").rolling_sum(max(WINDOWS)+1).over(ID) == 0,
+                        pl.col("volume") > 0, pl.col("volume").shift().over(ID) > 0)
                 .select(*KEYS, *WEIGHTS))
 
     def score(self, data, params):
