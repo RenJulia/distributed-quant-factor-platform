@@ -661,8 +661,9 @@ async function refresh(list, selected) {
       fillDatasets(datasets)
       const previous = selected || select.value
       select.replaceChildren(...runs.map(r => {
-        const option = new Option(r.created.slice(0,19) + ' · ' + r.dataset + ' · ' + r.id.slice(0,8),r.id)
-        option.dataset.description = ['行情截至 '+r.asof_date,r.stocks+' 个标的'].join(' · ')
+        const option = new Option([runLabel(r), r.task_count+' 任务', r.dataset, r.created.slice(0,19), r.id.slice(0,8)].join(' · '),r.id)
+        option.title = (r.titles || []).join('、')
+        option.dataset.description = [r.dataset,'行情截至 '+r.asof_date,r.stocks+' 个标的'].join(' · ')
         return option
       }))
       recentRuns(runs)

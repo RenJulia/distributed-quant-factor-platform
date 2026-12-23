@@ -189,7 +189,8 @@ def create_app(lease: int = 300) -> FastAPI:
     @api.get("/runs", summary="历史批次")
     def runs():
         return [{k: r[k] for k in ("id", "dataset", "stocks", "asof_date", "created",
-                                          "title", "strategy_count", "state")} for r in repo.runs()]
+                                          "title", "titles", "strategy_count", "task_count",
+                                          "state", "reused")} for r in repo.runs()]
 
     @api.get("/runs/{run}", summary="查询任务、依赖图与报告")
     def detail(run: str):

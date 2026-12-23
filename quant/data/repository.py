@@ -87,14 +87,22 @@ def runs():
     with transaction() as c:
         c.execute("""SELECT r.id,r.dataset,d.source,d.stocks,CAST(d.asof_date AS CHAR) asof_date,
             CAST(r.created AS CHAR) created,
-            (SELECT title FROM research_selections WHERE run_id=r.id AND selection_no=0) title,
-            (SELECT COUNT(*) FROM research_selections WHERE run_id=r.id) strategy_count,
+            (SELECT JSON_OBJECTAGG(selection_no,title) FROM research_selections WHERE run_id=r.id) titles,
+            (SELECT COUNT(*) FROM tasks WHERE run_id=r.id) task_count,
+            EXISTS(SELECT 1 FROM tasks WHERE run_id=r.id AND state='done' AND attempts=0) reused,
             CASE WHEN r.finished IS NULL THEN 'running'
                  WHEN EXISTS(SELECT 1 FROM tasks WHERE run_id=r.id AND state='failed') THEN 'failed'
                  ELSE 'done' END state
             FROM runs r JOIN datasets d ON r.dataset=d.id
             ORDER BY r.created DESC LIMIT 50""")
-        return c.fetchall()
+        rows = c.fetchall()
+        for row in rows:
+            titles = json.loads(row["titles"] or "{}")
+            row["titles"] = [titles[k] for k in sorted(titles, key=int)]
+            row["title"] = titles.get("0")
+            row["strategy_count"] = len(titles)
+            row["reused"] = bool(row["reused"])
+        return rows
 
 
 def register_market(dataset, source, asof, symbols, partitions):

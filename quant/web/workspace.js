@@ -42,6 +42,27 @@ function showReports(show,section='topology',worker='') {
   window.scrollTo(0,0)
 }
 
+function runLabel(run) {
+  const names = (run.titles || [run.title || '']).map(t => t.replace(/（故障演练）$/, ''))
+  const matches = list => list.length === names.length && list.every(t => names.includes(t))
+  const independent = ['成交额放大','低下行风险','上涨频率']
+  const topk = 'Topk-Dropout 轮换'
+  const alpha = '日频 Alpha158 · 多周期轮动'
+  const regime = '市场风格轮动 · 15 条因子分支'
+  const mixed = matches([...independent,'动量','低风险','反转','多因子',topk])
+  let label = names.filter(Boolean).join('、') || '未命名策略'
+  if (matches(independent)) label = 'A 独立并行 · ' + label
+  else if (matches([alpha])) label = 'B1 子任务 · ' + alpha
+  else if (matches([regime])) label = 'B2 子任务 · ' + regime
+  else if (mixed)
+    label = 'C1 八策略混合 · 独立三项与五种选股策略'
+  else if (matches([alpha,topk,regime])) label = 'C2 联合轮动 · Alpha158、TopK、市场风格'
+  const status = run.state === 'failed' ? '有失败 · ' : ''
+  const prefix = run.reused ? '续算 · ' : run.titles?.some(t => t.endsWith('（故障演练）')) ? '故障演练 · ' : ''
+  if (prefix && mixed) label = 'D 八策略混合'
+  return status + prefix + label
+}
+
 function recentRuns(runs) {
   el('recent').replaceChildren(...runs.slice(0,6).map(run=>{
     const title = run.strategy_count>1 ? run.strategy_count+' 策略联合回测' : run.title || run.dataset
